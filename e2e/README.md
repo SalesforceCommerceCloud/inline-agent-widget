@@ -27,6 +27,18 @@ The controlled browser tests use the UMD built from **your checkout**, desktop a
 
 The Actions job **Shared widget browser merge check** uses the same controlled browser and tooling commands. It skips Chromium for unrelated paths. The **widget-regression** artifact contains the detailed Playwright report. Download and extract it, then run `npx playwright show-report <extracted-directory>` from `e2e`. New artifacts are retained for 14 days.
 
+## Mode and bundle coverage
+
+| Mode | Controlled browser coverage |
+| --- | --- |
+| Inline | Rendering, cold handshake and welcome, viewport pre-warm without sending a question, and typed-input recovery. |
+| Hybrid | The same inline-path coverage, plus a routed follow-up that hands off while an ordinary follow-up stays inline. |
+| Shopper Agent | Starter-pill and typed handoff with zero widget-owned inline-session requests, even when the pre-warm attribute is set. |
+
+Inline and hybrid share the widget-owned session. Viewport pre-warm can reduce first-question wait by starting the handshake earlier, with background requests for visitors who never ask a question. Choose a default using measured page cost and interaction latency. The Shopper Agent shim uses the host drawer's own session path. A saved pre-warm flag in a live report records configuration.
+
+The shared controlled suite always builds the UMD from the checkout. The published CDN bundle is **0.5.2**, and the SFRA controlled fixture in #137 pins those published bytes. The #39 live Actions job uses the bundle the storefront serves. For a live check of a widget PR before it is published, use the local SFRA candidate runner in #137.
+
 ## Deployed storefront check
 
 `WIDGET_LIVE_TARGET` is a GitHub Actions variable containing a non-secret JSON target profile. It tells Playwright which already-deployed storefront to visit. It does not publish the widget, upload a cartridge, or deploy the PR. The test-run source SHA identifies the Playwright code. Use independent deployment evidence to associate a result with a particular storefront or widget revision.
@@ -40,3 +52,5 @@ The live job expects two results, the deployed PDP check and the chosen chat sce
 - `npm run test:deployed` visits the target without a question. `npm run test:health` sends a real question. Keep everyday local testing on the controlled commands above. Local live runner files can contain raw diagnostic data. Share only the sanitized export.
 
 Download **widget-live-sanitized** (14 days) and open `index.html`. The report shows **required tests and stages passed**, failed, skipped, missing or unrecorded evidence, and named failure stages. The quality gate fails if a required test or stage is missing or if the observed send count differs from the selected scenario. If setup fails or the result file is malformed, the exporter writes a safe failed report. The artifact contains allowlisted statuses and timings plus `summary.json`. Live screenshots, traces, transcripts and raw network payloads are excluded.
+
+[Published E2E brief](https://git.soma.salesforce.com/pages/surs/artifacts/embedded-pdp-widget-e2e-review.html) with current Actions run and artifact links.
