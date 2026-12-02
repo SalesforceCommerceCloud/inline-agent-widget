@@ -58,7 +58,7 @@ jobs:
 
       - name: Generate full-source coverage
         id: coverage
-        run: npm run test:coverage:full
+        run: npx vitest run --config vitest.coverage.ts --coverage
 
       - name: Upload full-source coverage
         if: ${{ !cancelled() && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure') }}

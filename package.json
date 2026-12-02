@@ -33,7 +33,6 @@
     "preview": "npm run build && vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:coverage:full": "vitest run --config vitest.coverage.config.ts --coverage",
     "test:watch": "vitest",
     "prepublishOnly": "npm run build"
   },
