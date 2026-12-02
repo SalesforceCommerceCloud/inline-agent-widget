@@ -52,8 +52,10 @@ function resolveInlineContext(
   const pageType = snapshot.pageType ?? "pdp";
   switch (pageType) {
     case "plp": {
-      const categoryId = snapshot.categoryId?.trim();
-      return categoryId ? buildPlpInlineContext(categoryId) : undefined;
+      const categoryValue = snapshot.categoryId?.trim();
+      return categoryValue
+        ? buildPlpInlineContext({ name: "cgid", value: categoryValue })
+        : undefined;
     }
     case "srp": {
       const query = snapshot.searchQuery?.trim();
@@ -128,14 +130,18 @@ export function WidgetProvider({
     pdpQuestions,
   } = config;
 
-  // Keep the reducer's pdpQuestions in sync with the incoming config. Fires on
-  // initial mount and whenever the host swaps the list (SPA nav to a different
-  // PDP, variant switch that re-fetches the product). The array is
-  // JSON.stringify-compared so identity churn doesn't cause a needless dispatch.
-  const pdpQuestionsKey = pdpQuestions ? JSON.stringify(pdpQuestions) : "";
+  const openerQuestions = (() => {
+    switch (config.pageType) {
+      case "plp": return config.categoryQuestions ?? [];
+      case "srp": return config.srpQuestions ?? [];
+      default: return pdpQuestions ?? [];
+    }
+  })();
+
+  const openerQuestionsKey = JSON.stringify(openerQuestions);
   useEffect(() => {
-    dispatch({ type: "SET_PDP_QUESTIONS", questions: pdpQuestions ?? [] });
-  }, [pdpQuestionsKey]);
+    dispatch({ type: "SET_PDP_QUESTIONS", questions: openerQuestions });
+  }, [openerQuestionsKey]);
 
   // Page-context config held in a ref so the dependency-stable sendMessage
   // callback (deps: []) reads the latest values without being recreated.

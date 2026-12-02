@@ -93,6 +93,19 @@ describe("WidgetShell pre-warm (IntersectionObserver)", () => {
     });
     expect(mockDisconnect).toHaveBeenCalledTimes(1);
   });
+
+  it("skips when IntersectionObserver is unavailable", async () => {
+    const saved = globalThis.IntersectionObserver;
+    // @ts-expect-error — simulate environment without IntersectionObserver
+    delete globalThis.IntersectionObserver;
+    try {
+      render(<App config={{ ...SCRT2_CONFIG, preWarm: true }} />);
+      await act(async () => {});
+      expect(mockObserve).not.toHaveBeenCalled();
+    } finally {
+      globalThis.IntersectionObserver = saved;
+    }
+  });
 });
 
 describe("App mode routing", () => {
@@ -100,6 +113,12 @@ describe("App mode routing", () => {
     const { container } = render(<App config={SCRT2_CONFIG} />);
     expect(container.querySelector(".composer")).not.toBeNull();
     expect(container.querySelector(".widget-header-title")?.textContent).toBe("Ask Assistant");
+    await act(async () => {});
+  });
+
+  it("renders a custom headerTitle in inline mode", async () => {
+    const { container } = render(<App config={{ ...SCRT2_CONFIG, headerTitle: "Product Expert" }} />);
+    expect(container.querySelector(".widget-header-title")?.textContent).toBe("Product Expert");
     await act(async () => {});
   });
 
