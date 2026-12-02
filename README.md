@@ -222,6 +222,12 @@ npm test           # vitest run (vendored SDK smoke tests + token parsing)
 
 Point `demo/index.html` at a real SCRT2 instance/org/ES-name to exercise the full flow. The committed values are placeholders — never commit a real org.
 
+### Unit test coverage
+
+Run `npm run test:coverage:full` and open `coverage/full-source/index.html`. On a PR, download and extract **vitest-full-source-coverage** from **Artifacts** on its CI run, then open `index.html`.
+
+The report includes all TypeScript and TSX implementation files under `src`, including files Vitest never imports. The **Unit Tests & Coverage** job applies its existing coverage scope and thresholds.
+
 ## Publishing a new CDN version
 
 1. Make the widget changes, add a release-note bullet under a new dated heading
