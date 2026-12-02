@@ -224,7 +224,7 @@ Point `demo/index.html` at a real SCRT2 instance/org/ES-name to exercise the ful
 
 ### Unit test coverage
 
-Run `npx vitest run --config vitest.coverage.ts --coverage` and open `coverage/full-source/index.html`. On a PR, download and extract **vitest-full-source-coverage** from **Artifacts** on its CI run, then open `index.html`.
+Run `npx vitest run --config vitest.coverage.ts --coverage` and open `coverage/full-source/index.html`. On a PR, the CI run’s **Summary** shows full-source coverage totals. For per-file details, download and extract **vitest-full-source-coverage** from **Artifacts**, then open `index.html`.
 
 The report includes all TypeScript and TSX implementation files under `src`, including files Vitest never imports. The **Unit Tests & Coverage** job applies its existing coverage scope and thresholds.
 

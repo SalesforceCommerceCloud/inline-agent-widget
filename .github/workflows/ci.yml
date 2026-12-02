@@ -60,6 +60,23 @@ jobs:
         id: coverage
         run: npx vitest run --config vitest.coverage.ts --coverage
 
+      - name: Summarize full-source coverage
+        if: ${{ !cancelled() && hashFiles('coverage/full-source/coverage-summary.json') != '' }}
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
+          import { readFileSync } from "node:fs";
+          const { total } = JSON.parse(readFileSync("coverage/full-source/coverage-summary.json", "utf8"));
+          console.log("## Full-source Vitest coverage\n");
+          console.log("| Metric | Covered | Total | Coverage |");
+          console.log("| --- | ---: | ---: | ---: |");
+          for (const metric of ["lines", "branches", "statements", "functions"]) {
+            const { covered, total: count, pct } = total[metric];
+            console.log(`| ${metric} | ${covered} | ${count} | ${pct}% |`);
+          }
+          console.log("\nScope is widget TypeScript source in src. Per-file details are in the vitest-full-source-coverage artifact.");
+          NODE
+
       - name: Upload full-source coverage
         if: ${{ !cancelled() && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
