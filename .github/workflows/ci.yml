@@ -31,7 +31,26 @@ jobs:
         run: npm ci
 
       - name: Run unit tests with coverage
-        run: npx vitest run --coverage
+        run: >-
+          npx vitest run --coverage.enabled
+          --coverage.reporter=text --coverage.reporter=html
+          --coverage.reporter=clover --coverage.reporter=json
+          --coverage.reporter=json-summary
+
+      - name: Summarize unit-test coverage
+        if: ${{ !cancelled() && hashFiles('coverage/coverage-summary.json') != '' }}
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
+          import { readFileSync } from "node:fs";
+          const { total } = JSON.parse(readFileSync("coverage/coverage-summary.json", "utf8"));
+          const { statements, branches, functions, lines } = total;
+          console.log("## Unit-test coverage gate\n");
+          console.log("| Statements | Branches | Functions | Lines |");
+          console.log("| ---: | ---: | ---: | ---: |");
+          console.log(`| ${statements.pct}% | ${branches.pct}% | ${functions.pct}% | ${lines.pct}% |`);
+          console.log("\nScope is defined in vitest.config.ts. The full-source HTML report is available on PR runs under Artifacts.");
+          NODE
 
   full-source-coverage:
     name: Full-source Vitest HTML coverage
@@ -59,23 +78,6 @@ jobs:
       - name: Generate full-source coverage
         id: coverage
         run: npx vitest run --config vitest.coverage.ts --coverage
-
-      - name: Summarize full-source coverage
-        if: ${{ !cancelled() && hashFiles('coverage/full-source/coverage-summary.json') != '' }}
-        shell: bash
-        run: |
-          node --input-type=module <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
-          import { readFileSync } from "node:fs";
-          const { total } = JSON.parse(readFileSync("coverage/full-source/coverage-summary.json", "utf8"));
-          console.log("## Full-source Vitest coverage\n");
-          console.log("| Metric | Covered | Total | Coverage |");
-          console.log("| --- | ---: | ---: | ---: |");
-          for (const metric of ["lines", "branches", "statements", "functions"]) {
-            const { covered, total: count, pct } = total[metric];
-            console.log(`| ${metric} | ${covered} | ${count} | ${pct}% |`);
-          }
-          console.log("\nScope is widget TypeScript source in src. Per-file details are in the vitest-full-source-coverage artifact.");
-          NODE
 
       - name: Upload full-source coverage
         if: ${{ !cancelled() && (steps.coverage.outcome == 'success' || steps.coverage.outcome == 'failure') }}
