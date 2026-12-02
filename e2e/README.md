@@ -37,13 +37,15 @@ The Actions job **Shared widget browser merge check** uses the same controlled b
 
 Inline and hybrid share the widget-owned session. Viewport pre-warm can reduce first-question wait by starting the handshake earlier, with background requests for visitors who never ask a question. Choose a default using measured page cost and interaction latency. The Shopper Agent shim uses the host drawer's own session path. A saved pre-warm flag in a live report records configuration.
 
-The shared controlled suite always builds the UMD from the checkout. The published CDN bundle is **0.5.2**, and the SFRA controlled fixture in #137 pins those published bytes. The #39 live Actions job uses the bundle the storefront serves. For a live check of a widget PR before it is published, use the local SFRA candidate runner in #137.
+The shared controlled suite always builds the UMD from the checkout. The SFRA controlled fixture in #137 pins the published **0.5.2** CDN bytes. The #39 live Actions job uses the bundle the storefront serves. For a live check of a widget PR before it is published, use the local SFRA candidate runner in #137.
 
 ## Deployed storefront check
 
 `WIDGET_LIVE_TARGET` is a GitHub Actions variable containing a non-secret JSON target profile. It tells Playwright which already-deployed storefront to visit. It does not publish the widget, upload a cartridge, or deploy the PR. The test-run source SHA identifies the Playwright code. Use independent deployment evidence to associate a result with a particular storefront or widget revision.
 
 The profile contains an `id`, HTTPS `origin`, `widgetSelector`, `placementSelector` and 2–100 `pdps` with `id`, `name` and same-origin `path`. The workflow passes it as `WIDGET_TARGET_JSON`. A separately authorized local run can use `WIDGET_TARGET_FILE` with the same fields. The built-in local default is zyss-001 / NTO. The live assertions currently use the Commerce Client drawer with the widget in saved `shopper-agent` mode. Validate the DOM and target assumptions before using another storefront.
+
+The [SFRA runner in #137](https://github.com/SalesforceCommerceCloud/plugin_commerce_client/pull/137) reads the same repository variable as `WIDGET_LIVE_TARGET` at runtime and uses `WIDGET_LIVE_TARGET_FILE` for a local file. To share a profile across both runners, include SFRA's `widgetScriptUrl` and `commerceClientVersion` fields.
 
 The live job expects two results, the deployed PDP check and the chosen chat scenario. The chat scenario verifies outgoing context, HTTP acceptance, a correlated agent event and a new visible reply after the matching user question. The answer's factual accuracy is evaluated separately by Shopper Agent evals.
 
