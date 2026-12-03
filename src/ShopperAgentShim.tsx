@@ -168,11 +168,11 @@ function buildHandoffContext(
 ): Pick<HandoffEventDetail, "pageContextType" | "pageContextData"> {
   switch (pageType) {
     case "plp": {
-      const name = config.categoryName || config.categoryId;
-      if (!name) return {};
+      const id = config.categoryId;
+      if (!id) return {};
       return {
         pageContextType: "plp_inline",
-        pageContextData: { categoryName: name },
+        pageContextData: { categoryId: id, categoryName: config.categoryName },
       };
     }
     case "srp": {
