@@ -2,7 +2,7 @@
 
 The release version comes from `package.json`. Keep the newest dated entry first.
 
-## 0.6.0 — 2026-12-03
+## 0.5.4 — 2026-12-03
 
 - Align PLP context payload with cimulate PR #16940: change from `categoryId: { name, value }` to `category: { id, name? }` in both inline context and handoff event data.
 
