@@ -149,7 +149,7 @@ describe("buildPdpInlineContext", () => {
 });
 
 describe("buildPlpInlineContext", () => {
-  it("builds a plp_inline StructuredValue with category: { id, name? }", () => {
+  it("builds a plp_inline StructuredValue with category: { id, name }", () => {
     const context = buildPlpInlineContext({ id: "mens-clothing-jackets", name: "Men's Jackets" });
     expect(context).toHaveLength(1);
     expect(context[0].name).toBe("commerce_agent_context");
@@ -161,6 +161,12 @@ describe("buildPlpInlineContext", () => {
         page_context_data: { category: { id: "mens-clothing-jackets", name: "Men's Jackets" } },
       },
     });
+  });
+
+  it("omits name when not provided", () => {
+    const context = buildPlpInlineContext({ id: "electronics" });
+    const val = context[0].value as { value: { page_context_data: { category: { id: string; name?: string } } } };
+    expect(val.value.page_context_data.category).toEqual({ id: "electronics" });
   });
 });
 
