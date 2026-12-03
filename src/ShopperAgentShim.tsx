@@ -170,9 +170,11 @@ function buildHandoffContext(
     case "plp": {
       const id = config.categoryId;
       if (!id) return {};
+      const category: { id: string; name?: string } = { id };
+      if (config.categoryName) category.name = config.categoryName;
       return {
         pageContextType: "plp_inline",
-        pageContextData: { categoryId: id, categoryName: config.categoryName },
+        pageContextData: { category },
       };
     }
     case "srp": {
