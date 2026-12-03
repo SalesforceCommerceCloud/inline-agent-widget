@@ -2,6 +2,10 @@
 
 The release version comes from `package.json`. Keep the newest dated entry first.
 
+## 0.5.4 — 2026-12-03
+
+- Align PLP context payload with cimulate PR #16940: change from `categoryId: { name, value }` to `category: { id, name? }` in both inline context and handoff event data.
+
 ## 0.5.3 — 2026-11-24
 
 - Add SRP pills test and update demo page to show all three widget variants (PDP, PLP, SRP) with seeded URL params for local testing.
