@@ -309,7 +309,7 @@ describe("ShopperAgentShim", () => {
 
     const detail = (handler.mock.calls[0][0] as CustomEvent<HandoffEventDetail>).detail;
     expect(detail.pageContextType).toBe("plp_inline");
-    expect(detail.pageContextData).toEqual({ categoryName: "Men's Jackets" });
+    expect(detail.pageContextData).toEqual({ category: { id: "mens-jackets", name: "Men's Jackets" } });
   });
 
   it("includes pageContextType and pageContextData in handoff event for SRP", () => {
