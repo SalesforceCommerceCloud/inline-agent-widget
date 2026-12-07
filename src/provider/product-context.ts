@@ -127,12 +127,12 @@ export function buildPdpInlineContext(
 
 /** Build commerce_agent_context for a category / product listing page. */
 export function buildPlpInlineContext(
-  categoryId: { name: string; value: string },
+  category: { id: string; name?: string },
 ): SessionContextVariable[] {
   const context: CommerceAgentContext = {
     version: COMMERCE_AGENT_CONTEXT_VERSION,
     page_context_type: "plp_inline",
-    page_context_data: { categoryId },
+    page_context_data: { category },
   };
 
   return [
