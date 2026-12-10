@@ -57,11 +57,17 @@ function resolveInlineContext(
       if (!categoryValue) return undefined;
       const category: { id: string; name?: string } = { id: categoryValue };
       if (snapshot.categoryName) category.name = snapshot.categoryName;
-      return buildPlpInlineContext(category);
+      return buildPlpInlineContext(category, {
+        suggestionRouting: snapshot.mode === "hybrid",
+      });
     }
     case "srp": {
       const query = snapshot.searchQuery?.trim();
-      return query ? buildSrpInlineContext(query) : undefined;
+      return query
+        ? buildSrpInlineContext(query, {
+            suggestionRouting: snapshot.mode === "hybrid",
+          })
+        : undefined;
     }
     case "pdp":
     default: {
