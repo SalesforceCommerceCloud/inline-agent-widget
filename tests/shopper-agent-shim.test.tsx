@@ -309,7 +309,7 @@ describe("ShopperAgentShim", () => {
 
     const detail = (handler.mock.calls[0][0] as CustomEvent<HandoffEventDetail>).detail;
     expect(detail.pageContextType).toBe("plp_inline");
-    expect(detail.pageContextData).toEqual({ categoryName: "Men's Jackets" });
+    expect(detail.pageContextData).toEqual({ category: { id: "mens-jackets", name: "Men's Jackets" } });
   });
 
   it("includes pageContextType and pageContextData in handoff event for SRP", () => {
@@ -335,6 +335,30 @@ describe("ShopperAgentShim", () => {
     const detail = (handler.mock.calls[0][0] as CustomEvent<HandoffEventDetail>).detail;
     expect(detail.pageContextType).toBe("srp_inline");
     expect(detail.pageContextData).toEqual({ query: "waterproof jackets" });
+  });
+
+  it("omits category name from handoff when categoryName is not set", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const handler = vi.fn();
+    host.addEventListener(HANDOFF_EVENT, handler as EventListener);
+
+    render(
+      <ShopperAgentShim
+        config={{
+          ...BASE_CONFIG,
+          pageType: "plp",
+          categoryId: "electronics",
+          categoryQuestions: ["What's popular?"],
+        }}
+        hostElement={host}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "What's popular?" }));
+
+    const detail = (handler.mock.calls[0][0] as CustomEvent<HandoffEventDetail>).detail;
+    expect(detail.pageContextType).toBe("plp_inline");
+    expect(detail.pageContextData).toEqual({ category: { id: "electronics" } });
   });
 
   it("omits pageContext fields when PLP has no categoryId or categoryName", () => {

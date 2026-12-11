@@ -42,6 +42,7 @@ interface PageContextSnapshot {
   productIdPattern?: string;
   pageType?: "pdp" | "plp" | "srp";
   categoryId?: string;
+  categoryName?: string;
   searchQuery?: string;
   mode?: string;
 }
@@ -53,13 +54,20 @@ function resolveInlineContext(
   switch (pageType) {
     case "plp": {
       const categoryValue = snapshot.categoryId?.trim();
-      return categoryValue
-        ? buildPlpInlineContext({ name: "cgid", value: categoryValue })
-        : undefined;
+      if (!categoryValue) return undefined;
+      const category: { id: string; name?: string } = { id: categoryValue };
+      if (snapshot.categoryName) category.name = snapshot.categoryName;
+      return buildPlpInlineContext(category, {
+        suggestionRouting: snapshot.mode === "hybrid",
+      });
     }
     case "srp": {
       const query = snapshot.searchQuery?.trim();
-      return query ? buildSrpInlineContext(query) : undefined;
+      return query
+        ? buildSrpInlineContext(query, {
+            suggestionRouting: snapshot.mode === "hybrid",
+          })
+        : undefined;
     }
     case "pdp":
     default: {
@@ -148,15 +156,17 @@ export function WidgetProvider({
   const pageContextRef = useRef({
     productIdParam, productIdPattern,
     pageType: config.pageType, categoryId: config.categoryId,
+    categoryName: config.categoryName,
     searchQuery: config.searchQuery, mode: config.mode,
   });
   useEffect(() => {
     pageContextRef.current = {
       productIdParam, productIdPattern,
       pageType: config.pageType, categoryId: config.categoryId,
+      categoryName: config.categoryName,
       searchQuery: config.searchQuery, mode: config.mode,
     };
-  }, [productIdParam, productIdPattern, config.pageType, config.categoryId, config.searchQuery, config.mode]);
+  }, [productIdParam, productIdPattern, config.pageType, config.categoryId, config.categoryName, config.searchQuery, config.mode]);
 
   // Clear stale question/answer when the user navigates between PDPs via SPA
   // routing. SPA frameworks use pushState/replaceState (no popstate event) and

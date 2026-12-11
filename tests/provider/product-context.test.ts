@@ -149,8 +149,8 @@ describe("buildPdpInlineContext", () => {
 });
 
 describe("buildPlpInlineContext", () => {
-  it("builds a plp_inline StructuredValue with the category id as { name, value }", () => {
-    const context = buildPlpInlineContext({ name: "cgid", value: "mens-clothing-jackets" });
+  it("builds a plp_inline StructuredValue with category: { id, name }", () => {
+    const context = buildPlpInlineContext({ id: "mens-clothing-jackets", name: "Men's Jackets" });
     expect(context).toHaveLength(1);
     expect(context[0].name).toBe("commerce_agent_context");
     expect(context[0].value).toEqual({
@@ -158,9 +158,27 @@ describe("buildPlpInlineContext", () => {
       value: {
         version: "1.0.0",
         page_context_type: "plp_inline",
-        page_context_data: { categoryId: { name: "cgid", value: "mens-clothing-jackets" } },
+        page_context_data: { category: { id: "mens-clothing-jackets", name: "Men's Jackets" } },
       },
     });
+  });
+
+  it("omits name when not provided", () => {
+    const context = buildPlpInlineContext({ id: "electronics" });
+    const val = context[0].value as { value: { page_context_data: { category: { id: string; name?: string } } } };
+    expect(val.value.page_context_data.category).toEqual({ id: "electronics" });
+  });
+
+  it("includes suggestion_routing when explicitly enabled", () => {
+    const context = buildPlpInlineContext({ id: "electronics" }, { suggestionRouting: true });
+    const val = context[0].value as { valueType: "StructuredValue"; value: Record<string, unknown> };
+    expect(val.value.suggestion_routing).toBe(true);
+  });
+
+  it("omits suggestion_routing when not enabled", () => {
+    const context = buildPlpInlineContext({ id: "electronics" });
+    const val = context[0].value as { valueType: "StructuredValue"; value: Record<string, unknown> };
+    expect(val.value.suggestion_routing).toBeUndefined();
   });
 });
 
@@ -177,5 +195,17 @@ describe("buildSrpInlineContext", () => {
         page_context_data: { query: "waterproof jackets" },
       },
     });
+  });
+
+  it("includes suggestion_routing when explicitly enabled", () => {
+    const context = buildSrpInlineContext("jackets", { suggestionRouting: true });
+    const val = context[0].value as { valueType: "StructuredValue"; value: Record<string, unknown> };
+    expect(val.value.suggestion_routing).toBe(true);
+  });
+
+  it("omits suggestion_routing when not enabled", () => {
+    const context = buildSrpInlineContext("jackets");
+    const val = context[0].value as { valueType: "StructuredValue"; value: Record<string, unknown> };
+    expect(val.value.suggestion_routing).toBeUndefined();
   });
 });
