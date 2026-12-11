@@ -66,9 +66,13 @@ test('storefront fresh-session handoff receives a real agent reply without evalu
                 .toBe(true);
             stages.push('MESSAGE_ACCEPTED');
         });
+        let replyId = '';
         await test.step('AGENT_REPLY_RECEIVED', async () => {
             await expect
-                .poll(async () => Boolean(await findCorrelatedReply(page, sent)), {
+                .poll(async () => {
+                    replyId = await findCorrelatedReply(page, sent);
+                    return Boolean(replyId);
+                }, {
                     timeout: 60000,
                     message: 'AGENT_REPLY: nonempty agent message after the matching user echo'
                 })
@@ -77,8 +81,8 @@ test('storefront fresh-session handoff receives a real agent reply without evalu
         });
         await test.step('REPLY_RENDERED', async () => {
             await expect
-                .poll(() => hasRenderedReplyAfterQuestion(drawer, question), {
-                    message: 'REPLY_RENDERED: visible agent bubble after the matching user message'
+                .poll(() => hasRenderedReplyAfterQuestion(drawer, question, replyId), {
+                    message: 'REPLY_RENDERED: visible answer body matches the correlated agent reply'
                 })
                 .toBe(true);
             stages.push('REPLY_RENDERED');

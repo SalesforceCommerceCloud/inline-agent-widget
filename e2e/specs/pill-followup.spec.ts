@@ -77,8 +77,8 @@ test('storefront starter pill and follow-up receive two replies in one fresh dra
 
         await stage(kind + '_REPLY_RENDERED', async () => {
             await expect
-                .poll(() => hasRenderedReplyAfterQuestion(drawer, expectedMessages[turn - 1]), {
-                    message: 'REPLY_RENDERED: visible agent bubble after the matching user message'
+                .poll(() => hasRenderedReplyAfterQuestion(drawer, expectedMessages[turn - 1], replyId), {
+                    message: 'REPLY_RENDERED: visible answer body matches the correlated agent reply'
                 })
                 .toBe(true);
         });

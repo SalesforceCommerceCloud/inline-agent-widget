@@ -47,7 +47,7 @@ The profile contains an `id`, HTTPS `origin`, `widgetSelector`, `placementSelect
 
 The [SFRA runner in #137](https://github.com/SalesforceCommerceCloud/plugin_commerce_client/pull/137) reads the same repository variable as `WIDGET_LIVE_TARGET` at runtime and uses `WIDGET_LIVE_TARGET_FILE` for a local file. To share a profile across both runners, include SFRA's `widgetScriptUrl` and `commerceClientVersion` fields.
 
-The live job expects two results, the deployed PDP check and the chosen chat scenario. The chat scenario verifies outgoing context, HTTP acceptance, a correlated agent event and a new visible reply after the matching user question. The answer's factual accuracy is evaluated separately by Shopper Agent evals.
+The live job expects two results, the deployed PDP check and the chosen chat scenario. The chat scenario verifies outgoing context, HTTP acceptance, a correlated agent event and its matching visible answer body after the shopper question. The answer's factual accuracy is evaluated separately by Shopper Agent evals.
 
 - On a same-repo PR, only add `run-storefront-live-health` for one authorized typed question or `run-storefront-live-pill-followup` for an authorized starter pill and follow-up in the same fresh drawer.
 - Once the workflow is on `main`, manual dispatch offers the same choices and requires `live_chat=true`. A later push or rerun does not send messages. Double-check the target before opting in.

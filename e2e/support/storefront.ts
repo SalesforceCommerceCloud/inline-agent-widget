@@ -49,21 +49,38 @@ export async function findCorrelatedReply(
     );
 }
 
-export function hasRenderedReplyAfterQuestion(drawer: Locator, question: string): Promise<boolean> {
-    return drawer.evaluate((node, question) => {
-        const prompt = Array.from(node.querySelectorAll('.cim-widget-user-message-text'))
-            .reverse()
-            .find((message) => message.textContent?.trim() === question && message.checkVisibility());
-        if (!prompt) return false;
-        return Array.from(
-            node.querySelectorAll('.cim-widget-message-group.chatbot, .cim-widget-message-group.human-agent')
-        ).some(
-            (reply) =>
-                (prompt.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
-                reply.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true }) &&
-                Boolean(reply.textContent?.trim())
+export function hasRenderedReplyAfterQuestion(drawer: Locator, question: string, replyId: string): Promise<boolean> {
+    return drawer.evaluate(async (node, { question, replyId }) => {
+        const { entries, fingerprint } = window.__widgetProbe;
+        const expected = new Set(
+            entries.filter((entry) => entry.id === replyId).flatMap((entry) => entry.answerFingerprints || [])
         );
-    }, question);
+        if (!expected.size) return false;
+
+        const visible = (el: Element) => el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true });
+        const prompts = Array.from(node.querySelectorAll('.cim-widget-user-message-text')).filter(visible);
+        const promptIndex = prompts.findLastIndex((message) => message.textContent?.trim() === question);
+        if (promptIndex < 0) return false;
+
+        const after = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        const nextPrompt = prompts[promptIndex + 1];
+        const bodies = node.querySelectorAll(
+            '.cim-widget-message-group:is(.chatbot, .human-agent) .cim-widget-message-group-child .cim-widget-markdown'
+        );
+        for (const body of bodies) {
+            if (!visible(body) || !after(prompts[promptIndex], body) || (nextPrompt && !after(body, nextPrompt))) {
+                continue;
+            }
+
+            const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+            const visibleText: string[] = [];
+            for (let part = walker.nextNode(); part; part = walker.nextNode()) {
+                if (part.parentElement && visible(part.parentElement)) visibleText.push(part.textContent || '');
+            }
+            if (expected.has(await fingerprint(visibleText.join(' ')))) return true;
+        }
+        return false;
+    }, { question, replyId });
 }
 
 export async function limitMessageSends(page: Page, max: number) {
@@ -101,7 +118,37 @@ export async function limitMessageSends(page: Page, max: number) {
     };
 }
 export function installProbe() {
-    const probe = (window.__widgetProbe = { sent: [], entries: [], warnings: [], failures: [] });
+    async function fingerprint(text: string) {
+        const words = text.normalize('NFKC').match(/[\p{L}\p{M}\p{N}]+/gu);
+        if (!words) return '';
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(words.join(' ')));
+        return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    }
+
+    function answerBlocks(text: string): string[] {
+        try {
+            const parsed = JSON.parse(text);
+            return (Array.isArray(parsed?.response) ? parsed.response : [parsed])
+                .filter((block) => ['markdown', 'text'].includes(block?.type) && typeof block.data?.content === 'string')
+                .map((block) => block.data.content);
+        } catch {
+            return [text];
+        }
+    }
+
+    async function answerFingerprints(text: string) {
+        const decoder = document.createElement('textarea');
+        return (await Promise.all(answerBlocks(text).map((block) => {
+            decoder.innerHTML = block
+                .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+                .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+                .replace(/^\s*\d+[.)]\s+/gm, '')
+                .replace(/<\/?[a-z][^>]*>/gi, ' ');
+            return fingerprint(decoder.value);
+        }))).filter(Boolean);
+    }
+
+    const probe = (window.__widgetProbe = { sent: [], entries: [], warnings: [], failures: [], fingerprint });
     const original = window.fetch.bind(window);
     window.fetch = async (...args) => {
         const [input, init] = args;
@@ -185,10 +232,16 @@ export function installProbe() {
                                         : entry.entryPayload;
                                 const abstract = payload?.abstractMessage;
                                 const text = abstract?.staticContent?.text || abstract?.content?.text || '';
+                                const role = entry.sender?.role;
+                                const nonempty = typeof text === 'string' && text.trim().length > 0;
+                                const fingerprints = nonempty && ['Chatbot', 'Agent'].includes(role)
+                                    ? await answerFingerprints(text)
+                                    : [];
                                 probe.entries.push({
                                     id: entry.identifier,
-                                    role: entry.sender?.role,
-                                    nonempty: typeof text === 'string' && text.trim().length > 0,
+                                    role,
+                                    nonempty,
+                                    answerFingerprints: fingerprints,
                                     conversation: body.conversationId || entry.conversationId || null
                                 });
                             } catch {}

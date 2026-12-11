@@ -174,27 +174,54 @@ test('live health probe correlates compact SSE frames without storing their text
     });
 });
 
-test('live reply evidence requires a correlated event and a rendered reply after the question', async ({ page }) => {
-    await page.setContent('<main><p class="cim-widget-message-group chatbot">Welcome</p><p class="cim-widget-user-message-text">Fixture question</p></main>');
+test('live reply evidence rejects hidden or unrelated answer text in a visible agent bubble', async ({ page }) => {
+    await page.goto('http://127.0.0.1:43132/health');
+    await page.setContent(`<main>
+        <p class="cim-widget-user-message-text">Fixture question</p>
+        <div class="cim-widget-message-group chatbot">
+            <div class="cim-widget-message-group-child">
+                <div class="cim-widget-markdown"><p hidden>Fixture reply</p></div>
+            </div>
+            <button>Helpful</button>
+        </div>
+    </main>`);
+    await page.route('**/reply-regression/sse', (route) => {
+        const frames = [
+            ['welcome', 'Chatbot', 'thread-1', 'Welcome'],
+            ['question-1', 'EndUser', 'thread-1', 'Fixture question'],
+            ['wrong-thread', 'Chatbot', 'thread-2', 'Unrelated reply'],
+            ['reply-1', 'Chatbot', 'thread-1', JSON.stringify({
+                response: [{ type: 'markdown', data: { content: '**Fixture** reply' } }]
+            })]
+        ].map(([identifier, role, conversationId, text]) => {
+            const conversationEntry = {
+                identifier,
+                sender: { role },
+                entryPayload: JSON.stringify({ abstractMessage: { staticContent: { text } } })
+            };
+            return 'event: CONVERSATION_MESSAGE\ndata: ' + JSON.stringify({ conversationId, conversationEntry }) + '\n\n';
+        });
+        return route.fulfill({ contentType: 'text/event-stream', body: frames.join('') });
+    });
+    await page.evaluate(installProbe);
+    await page.evaluate(() => fetch('/reply-regression/sse'));
+    await expect.poll(() => page.evaluate(() => window.__widgetProbe.entries.length)).toBe(4);
+    const sent = { id: 'question-1', conversation: 'thread-1' };
+
     const drawer = page.locator('main');
     const question = 'Fixture question';
-    const sent = { id: 'question-1', conversation: 'thread-1' };
-    await page.evaluate(() => {
-        window.__widgetProbe = {
-            entries: [
-                { id: 'welcome', role: 'Chatbot', nonempty: true, conversation: 'thread-1' },
-                { id: 'question-1', role: 'EndUser', nonempty: true, conversation: 'thread-1' },
-                { id: 'wrong-thread', role: 'Chatbot', nonempty: true, conversation: 'thread-2' },
-                { id: 'reply-1', role: 'Chatbot', nonempty: true, conversation: 'thread-1' }
-            ]
-        };
-    });
-    expect(await findCorrelatedReply(page, sent)).toBe('reply-1');
+    const replyId = await findCorrelatedReply(page, sent);
+    expect(replyId).toBe('reply-1');
     expect(await findCorrelatedReply(page, sent, 'reply-1')).toBe('');
-    expect(await hasRenderedReplyAfterQuestion(drawer, question)).toBe(false);
-    const reply = '<p class="cim-widget-message-group chatbot">Fixture reply</p>';
-    await drawer.evaluate((node, html) => node.insertAdjacentHTML('beforeend', html), reply);
-    expect(await hasRenderedReplyAfterQuestion(drawer, question)).toBe(true);
+    const body = drawer.locator('.cim-widget-markdown');
+    await expect(drawer.getByRole('button', { name: 'Helpful' })).toBeVisible();
+    expect(await hasRenderedReplyAfterQuestion(drawer, question, replyId)).toBe(false);
+
+    await body.evaluate((el) => el.insertAdjacentHTML('beforeend', '<p>Unrelated reply</p>'));
+    expect(await hasRenderedReplyAfterQuestion(drawer, question, replyId)).toBe(false);
+
+    await body.evaluate((el) => { el.innerHTML = '<p><strong>Fixture</strong> reply</p>'; });
+    expect(await hasRenderedReplyAfterQuestion(drawer, question, replyId)).toBe(true);
 });
 
 test('live send budget blocks extra or unexpected POSTs before delivery', async ({ page }) => {
