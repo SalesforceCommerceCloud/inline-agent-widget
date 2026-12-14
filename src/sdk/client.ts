@@ -55,6 +55,7 @@ export class AgentforceClient extends TypedEventEmitter {
   private readonly platform: string;
   private readonly capabilitiesVersion: string;
   private readonly logger: Logger;
+  private readonly getCaptchaToken?: () => Promise<string>;
 
   // ─── State ──────────────────────────────────────────────────────────────────
   private _accessToken: string | null = null;
@@ -68,12 +69,13 @@ export class AgentforceClient extends TypedEventEmitter {
   private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
   private intentionalDisconnect = false;
 
-  constructor({ baseURL, orgId, esDeveloperName, options = {} }: AgentforceClientOptions) {
+  constructor({ baseURL, orgId, esDeveloperName, getCaptchaToken, options = {} }: AgentforceClientOptions) {
     super();
 
     this.baseURL = baseURL.replace(/\/+$/, "");
     this.orgId = orgId;
     this.esDeveloperName = esDeveloperName;
+    this.getCaptchaToken = getCaptchaToken;
 
     const tuning: Required<AgentforceClientTuning> = {
       maxRetries: options.maxRetries ?? 3,
@@ -676,10 +678,23 @@ export class AgentforceClient extends TypedEventEmitter {
       platform: this.platform,
     };
 
+    const getCaptchaToken = this.getCaptchaToken;
     const response = await this.executeRequest<AccessTokenResponse>(
       "POST",
       "/iamessage/api/v2/authorization/unauthenticated/access-token",
-      body,
+      getCaptchaToken
+        ? async () => {
+            try {
+              const captchaToken = await getCaptchaToken();
+              if (!captchaToken?.trim()) throw new Error("Empty reCAPTCHA token");
+              return { ...body, captchaToken };
+            } catch (err) {
+              throw new AgentforceAuthError("Failed to obtain a reCAPTCHA token", {
+                cause: err instanceof Error ? err : undefined,
+              });
+            }
+          }
+        : body,
       { useAuth: false },
     );
 
@@ -698,13 +713,14 @@ export class AgentforceClient extends TypedEventEmitter {
   private async executeRequest<T = void>(
     method: "GET" | "POST" | "DELETE",
     path: string,
-    body?: unknown,
+    body?: unknown | (() => Promise<unknown>),
     options?: RequestOptions & { useAuth?: boolean },
   ): Promise<T> {
     const useAuth = options?.useAuth !== false;
     let retries = 0;
 
     while (true) {
+      const requestBody = typeof body === "function" ? await (body as () => Promise<unknown>)() : body;
       let timeoutId: ReturnType<typeof setTimeout> | undefined;
       try {
         const controller = new AbortController();
@@ -725,8 +741,8 @@ export class AgentforceClient extends TypedEventEmitter {
           signal: options?.signal || controller.signal,
         };
 
-        if (body && method === "POST") {
-          requestInit.body = JSON.stringify(body);
+        if (requestBody && method === "POST") {
+          requestInit.body = JSON.stringify(requestBody);
         }
 
         const response = await fetch(`${this.baseURL}${path}`, requestInit);

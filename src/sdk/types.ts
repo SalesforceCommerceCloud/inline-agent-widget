@@ -19,6 +19,9 @@ export interface AgentforceClientOptions {
 
   /** Optional tuning parameters */
   options?: AgentforceClientTuning;
+
+  /** Returns a fresh reCAPTCHA token; called on every access-token attempt including retries. */
+  getCaptchaToken?: () => Promise<string>;
 }
 
 export interface AgentforceClientTuning {
@@ -212,6 +215,7 @@ export interface AccessTokenRequest {
   esDeveloperName: string;
   capabilitiesVersion: string;
   platform: string;
+  captchaToken?: string;
 }
 
 export interface AccessTokenResponse {
