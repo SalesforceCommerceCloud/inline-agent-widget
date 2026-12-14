@@ -683,6 +683,102 @@ describe("reconnect()", () => {
   });
 });
 
+describe("reCAPTCHA / getCaptchaToken", () => {
+  it("includes captchaToken in the access-token request when getCaptchaToken is provided", async () => {
+    const getCaptchaToken = vi.fn().mockResolvedValue("recaptcha-abc");
+    const stream = createMockSSEStream();
+    mockFetch.respondWithAccessToken();
+    mockFetch.respondWithSSEStream(stream.stream);
+
+    const client = new AgentforceClient(createClientOptions({ getCaptchaToken }));
+    await client.connect();
+
+    const tokenCall = findCall(
+      (url, init) => url.includes("access-token") && init?.method === "POST",
+    );
+    expect(bodyOf(tokenCall)).toMatchObject({
+      orgId: TEST_ORG_ID,
+      esDeveloperName: TEST_ES_NAME,
+      captchaToken: "recaptcha-abc",
+    });
+    expect(getCaptchaToken).toHaveBeenCalledTimes(1);
+
+    client.disconnect();
+  });
+
+  it("does NOT include captchaToken when getCaptchaToken is not provided", async () => {
+    const stream = createMockSSEStream();
+    mockFetch.respondWithAccessToken();
+    mockFetch.respondWithSSEStream(stream.stream);
+
+    const client = new AgentforceClient(createClientOptions());
+    await client.connect();
+
+    const tokenCall = findCall(
+      (url, init) => url.includes("access-token") && init?.method === "POST",
+    );
+    expect(bodyOf(tokenCall)).not.toHaveProperty("captchaToken");
+
+    client.disconnect();
+  });
+
+  it("throws AgentforceAuthError when getCaptchaToken returns an empty string", async () => {
+    const getCaptchaToken = vi.fn().mockResolvedValue("   ");
+    const client = new AgentforceClient(createClientOptions({ getCaptchaToken }));
+
+    await expect(client.connect()).rejects.toThrow(/reCAPTCHA/i);
+  });
+
+  it("throws AgentforceAuthError when getCaptchaToken rejects", async () => {
+    const getCaptchaToken = vi.fn().mockRejectedValue(new Error("script blocked"));
+    const client = new AgentforceClient(createClientOptions({ getCaptchaToken }));
+
+    await expect(client.connect()).rejects.toThrow(/reCAPTCHA/i);
+  });
+
+  it("calls getCaptchaToken on each retry to get a fresh token", async () => {
+    let callCount = 0;
+    const getCaptchaToken = vi.fn(async () => {
+      callCount++;
+      return `token-${callCount}`;
+    });
+
+    // First access-token request returns a network error (TypeError triggers retry),
+    // second one succeeds.
+    const mockImpl = vi.fn()
+      .mockRejectedValueOnce(new TypeError("network error"))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ accessToken: TEST_ACCESS_TOKEN }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValue(
+        new Response(createMockSSEStream().stream, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+      );
+
+    vi.stubGlobal("fetch", mockImpl);
+
+    const client = new AgentforceClient(
+      createClientOptions({ getCaptchaToken, options: { maxRetries: 3 } }),
+    );
+    await client.connect();
+
+    // getCaptchaToken was called twice: once for the initial attempt, once for the retry.
+    expect(getCaptchaToken).toHaveBeenCalledTimes(2);
+
+    // The retry's request body should have the second token.
+    const secondCall = mockImpl.mock.calls[1];
+    const body = JSON.parse(secondCall[1]?.body as string);
+    expect(body.captchaToken).toBe("token-2");
+
+    client.disconnect();
+  });
+});
+
 describe("SSE malformed/unknown event handling", () => {
   it("ignores a non-JSON SSE event payload without throwing", async () => {
     const { client, stream } = await connectClient();
