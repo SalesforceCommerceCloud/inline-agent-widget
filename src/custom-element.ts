@@ -26,6 +26,7 @@ const OBSERVED = [
   "category-description",
   "search-questions",
   "search-query",
+  "recaptcha-site-key",
 ] as const;
 
 function readMode(value: string | undefined): WidgetConfig["mode"] {
@@ -66,6 +67,7 @@ function readConfig(el: HTMLElement): WidgetConfig {
     categoryQuestions: parsePdpQuestions(attr("category-questions")),
     searchQuery: attr("search-query"),
     srpQuestions: parsePdpQuestions(attr("search-questions")),
+    recaptchaSiteKey: attr("recaptcha-site-key"),
   };
 }
 

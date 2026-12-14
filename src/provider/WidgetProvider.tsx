@@ -13,6 +13,7 @@ import {
   buildSrpInlineContext,
   resolveProductId,
 } from "./product-context";
+import { createCaptchaTokenProvider } from "./recaptcha";
 import { classifyMessage, shouldAppendStreamingToken } from "./welcome-tracker";
 
 function isMessageTooLong(err: unknown): boolean {
@@ -133,6 +134,7 @@ export function WidgetProvider({
     capabilitiesVersion,
     enableLogging,
     persistSession,
+    recaptchaSiteKey,
     productIdParam,
     productIdPattern,
     pdpQuestions,
@@ -215,6 +217,7 @@ export function WidgetProvider({
       baseURL: scrt2Url,
       orgId,
       esDeveloperName,
+      getCaptchaToken: createCaptchaTokenProvider(recaptchaSiteKey),
       options: {
         capabilitiesVersion,
         enableLogging,
@@ -391,7 +394,7 @@ export function WidgetProvider({
       if (clientRef.current === client) clientRef.current = null;
       if (managerRef.current === manager) managerRef.current = null;
     };
-  }, [scrt2Url, orgId, esDeveloperName, capabilitiesVersion, enableLogging, persistSession]);
+  }, [scrt2Url, orgId, esDeveloperName, capabilitiesVersion, enableLogging, persistSession, recaptchaSiteKey]);
 
   // Warm up the session (token → SSE → conversation) ahead of the first send —
   // called when the user starts typing, so the network latency is hidden behind

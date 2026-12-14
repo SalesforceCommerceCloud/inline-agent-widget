@@ -19,6 +19,13 @@ export interface AgentforceClientOptions {
 
   /** Optional tuning parameters */
   options?: AgentforceClientTuning;
+
+  /**
+   * Optional callback that returns a fresh reCAPTCHA token for each
+   * access-token request. Called on every attempt (including retries) so each
+   * request gets a single-use token. When omitted, no captchaToken is sent.
+   */
+  getCaptchaToken?: () => Promise<string>;
 }
 
 export interface AgentforceClientTuning {
@@ -212,6 +219,7 @@ export interface AccessTokenRequest {
   esDeveloperName: string;
   capabilitiesVersion: string;
   platform: string;
+  captchaToken?: string;
 }
 
 export interface AccessTokenResponse {
