@@ -103,12 +103,7 @@ export interface WidgetConfig {
   /** Pre-warm the SCRT2 handshake when the widget is visible on screen. */
   preWarm?: boolean;
 
-  /**
-   * Google reCAPTCHA v3 site key. When set, the widget loads the reCAPTCHA
-   * script and obtains a fresh token for each SCRT2 access-token request.
-   * Required when the Embedded Service Deployment has reCAPTCHA verification
-   * enabled. When omitted, no captchaToken is sent.
-   */
+  /** Google reCAPTCHA v3 site key for SCRT2 access-token verification. */
   recaptchaSiteKey?: string;
 
   /** Enable SDK debug logging in the console. */

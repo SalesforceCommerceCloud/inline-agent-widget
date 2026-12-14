@@ -20,11 +20,7 @@ export interface AgentforceClientOptions {
   /** Optional tuning parameters */
   options?: AgentforceClientTuning;
 
-  /**
-   * Optional callback that returns a fresh reCAPTCHA token for each
-   * access-token request. Called on every attempt (including retries) so each
-   * request gets a single-use token. When omitted, no captchaToken is sent.
-   */
+  /** Returns a fresh reCAPTCHA token; called on every access-token attempt including retries. */
   getCaptchaToken?: () => Promise<string>;
 }
 
