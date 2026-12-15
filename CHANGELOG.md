@@ -2,6 +2,10 @@
 
 The release version comes from `package.json`. Keep the newest dated entry first.
 
+## 0.5.6 — 2026-12-15
+
+- Add reCAPTCHA v3 support for SCRT2 access-token requests. When `recaptchaSiteKey` is configured (or `recaptcha-site-key` attribute on the custom element), the widget lazy-loads Google reCAPTCHA, obtains a fresh token per request, and includes it as `captchaToken` in the access-token body. Required when the Embedded Service Deployment has reCAPTCHA verification enabled.
+
 ## 0.5.5 — 2026-12-10
 
 - Add `suggestion_routing` flag to PLP and SRP inline context in hybrid mode, matching existing PDP hybrid behavior.
