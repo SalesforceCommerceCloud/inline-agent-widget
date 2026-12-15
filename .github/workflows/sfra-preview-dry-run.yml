@@ -1,0 +1,59 @@
+name: SFRA preview dry run
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.umd.config.ts'
+      - 'scripts/sfra-preview-candidate.mjs'
+      - 'scripts/sfra-preview-dry-run.py'
+      - '.github/workflows/sfra-preview-dry-run.yml'
+  workflow_dispatch:
+    inputs:
+      widget_sha:
+        description: Full commit SHA of the selected widget revision
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    name: Build exact widget UMD
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WIDGET_SHA: ${{ github.event.pull_request.head.sha || inputs.widget_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Build the pinned widget candidate
+        run: node scripts/sfra-preview-candidate.mjs "$WIDGET_SHA" "$RUNNER_TEMP/sfra-widget-candidate"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sfra-widget-candidate
+          path: |
+            ${{ runner.temp }}/sfra-widget-candidate/inline-agent-widget.umd.js
+            ${{ runner.temp }}/sfra-widget-candidate/candidate.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Record the dry-run scope
+        run: |
+          {
+            echo '### SFRA preview dry run'
+            echo '~~~json'
+            cat "$RUNNER_TEMP/sfra-widget-candidate/candidate.json"
+            echo '~~~'
+            echo 'Paired SFRA packaging runs separately in an authorized private workspace.'
+          } >> "$GITHUB_STEP_SUMMARY"
