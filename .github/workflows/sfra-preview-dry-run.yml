@@ -41,6 +41,7 @@ jobs:
       - name: Build the pinned widget candidate
         run: node scripts/sfra-preview-candidate.mjs "$WIDGET_SHA" "$RUNNER_TEMP/sfra-widget-candidate"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: artifact
         with:
           name: sfra-widget-candidate
           path: |
@@ -49,11 +50,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Record the dry-run scope
+        env:
+          WIDGET_PR: ${{ github.event.pull_request.number }}
+          WIDGET_ARTIFACT_ID: ${{ steps.artifact.outputs.artifact-id }}
         run: |
           {
             echo '### SFRA preview dry run'
             echo '~~~json'
             cat "$RUNNER_TEMP/sfra-widget-candidate/candidate.json"
             echo '~~~'
-            echo 'Paired SFRA packaging runs separately in an authorized private workspace.'
+            if [[ -n "$WIDGET_PR" ]]; then
+              printf 'Widget PR #%s · Actions run `%s` · artifact `%s`\n' "$WIDGET_PR" "$GITHUB_RUN_ID" "$WIDGET_ARTIFACT_ID"
+            fi
+            echo 'Use this run and the UMD SHA-256 in the private SFRA preview request.'
           } >> "$GITHUB_STEP_SUMMARY"
