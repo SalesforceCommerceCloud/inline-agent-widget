@@ -1,0 +1,203 @@
+name: Manual SFRA preview
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/sfra-preview.yml'
+      - 'scripts/sfra-preview/**'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: SFRA source
+        type: choice
+        required: true
+        default: latest
+        options: [latest, pr]
+      sfra_ref:
+        description: Ready-for-review SFRA PR URL or exact PR head SHA (PR mode)
+        type: string
+      deployed_source_sha:
+        description: Git source verified for the current realm cartridge (latest mode live)
+        type: string
+      expected_active:
+        description: Expected active sandbox code version
+        type: string
+      expected_upload_sha256:
+        description: Reviewed full-cartridge SHA-256 (leave empty for dry run)
+        type: string
+      expected_manifest_sha256:
+        description: Reviewed manifest SHA-256 including exact source and CDN pins (live only)
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    name: SFRA preview offline checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s scripts/sfra-preview -p 'test_*.py'
+      - run: node --check scripts/sfra-preview/check.mjs
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix scripts/sfra-preview --ignore-scripts
+      - run: node --test scripts/sfra-preview/webdav-guard.test.cjs
+
+  preview:
+    name: Review manual SFRA preview
+    needs: offline
+    if: >-
+      github.repository == 'SalesforceCommerceCloud/inline-agent-widget' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.run_attempt == 1
+    permissions:
+      actions: read
+      contents: read
+    environment: zyss-001-preview
+    concurrency:
+      group: zyss-001-sfra-preview
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PREVIEW_MODE: ${{ inputs.mode }}
+      SFRA_REF: ${{ inputs.sfra_ref }}
+      DEPLOYED_SOURCE_SHA: ${{ inputs.deployed_source_sha }}
+      EXPECTED_ACTIVE: ${{ inputs.expected_active }}
+      EXPECTED_UPLOAD_SHA: ${{ inputs.expected_upload_sha256 }}
+      APPROVED_MANIFEST_SHA: ${{ inputs.expected_manifest_sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify environment approval and inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_LOGIN: ${{ vars.ZYSS_PREVIEW_APPROVER }}
+        run: |
+          set -euo pipefail
+          : "${OWNER_LOGIN:?Configure the authorized preview reviewer}"
+          if [[ -n "$EXPECTED_UPLOAD_SHA" || -n "$APPROVED_MANIFEST_SHA" ]]; then
+            [[ "$EXPECTED_UPLOAD_SHA" =~ ^[a-f0-9]{64}$ && "$APPROVED_MANIFEST_SHA" =~ ^[a-f0-9]{64}$ ]]
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e --arg owner "$OWNER_LOGIN" 'any(.[]; .state == "approved" and .user.login == $owner and
+              any(.environments[]; .name == "zyss-001-preview"))' >/dev/null
+      - name: Resolve the exact SFRA source and published CDN pins
+        id: revisions
+        env:
+          GH_TOKEN: ${{ secrets.SFRA_PREVIEW_SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${GH_TOKEN:?Configure the protected read-only SFRA source credential}"
+          if ! python3 -B scripts/sfra-preview/cdn_pilot.py resolve "$RUNNER_TEMP/revisions.json" \
+            --mode "$PREVIEW_MODE" --ref "$SFRA_REF" --deployed-source "$DEPLOYED_SOURCE_SHA" \
+            --active "$EXPECTED_ACTIVE" --upload "$EXPECTED_UPLOAD_SHA" > "$RUNNER_TEMP/sfra-resolve.log" 2>&1; then
+            echo '::error::SFRA source, requested revision, or published CDN verification failed.'
+            exit 1
+          fi
+          echo "sfra_sha=$(jq -r '.sfra.head' "$RUNNER_TEMP/revisions.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: SalesforceCommerceCloud/plugin_commerce_client
+          ref: ${{ steps.revisions.outputs.sfra_sha }}
+          path: sfra-runtime
+          fetch-depth: 0
+          token: ${{ secrets.SFRA_PREVIEW_SOURCE_TOKEN }}
+          persist-credentials: false
+      - name: Assemble and verify the cartridge privately
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! python3 -B scripts/sfra-preview/cdn_pilot.py assemble "$RUNNER_TEMP/revisions.json" sfra-runtime \
+            "$RUNNER_TEMP/sfra-package" > "$RUNNER_TEMP/sfra-receipt.json" 2> "$RUNNER_TEMP/sfra-package.log"; then
+            echo '::error::The SFRA cartridge dry run or package verification failed. Reproduce locally for private details.'
+            exit 1
+          fi
+          manifest=$(jq -r .manifest_sha256 "$RUNNER_TEMP/sfra-receipt.json")
+          if [[ -n "$APPROVED_MANIFEST_SHA" ]]; then
+            [[ "$manifest" == "$APPROVED_MANIFEST_SHA" ]]
+          fi
+          {
+            echo '### SFRA preview'
+            jq -r '"Commerce Client " + .commerceClientVersion + " · Inline Agent Widget " + .widgetCdnVersion' \
+              "$RUNNER_TEMP/sfra-package/manifest.json"
+            jq -r 'if .live_requested then "Approved package matched." else
+              "Git cartridge dry run passed with " + (.local_files | tostring) + " files. No realm access." end' \
+              "$RUNNER_TEMP/sfra-receipt.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: inputs.expected_upload_sha256 != ''
+        with:
+          node-version: '22'
+      - name: Install tools from reviewed widget main
+        if: inputs.expected_upload_sha256 != ''
+        run: |
+          set -euo pipefail
+          npm ci --prefix scripts/sfra-preview --ignore-scripts
+          npm ci --prefix e2e --ignore-scripts
+          npm install --global --ignore-scripts @salesforce/b2c-cli@2.16.2
+          cd e2e
+          npx playwright install --with-deps chromium
+      - name: Recheck the reviewed source and CDN pins
+        if: inputs.expected_upload_sha256 != ''
+        env:
+          GH_TOKEN: ${{ secrets.SFRA_PREVIEW_SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! python3 -B scripts/sfra-preview/cdn_pilot.py resolve "$RUNNER_TEMP/current-revisions.json" \
+            --mode "$PREVIEW_MODE" --ref "$SFRA_REF" --deployed-source "$DEPLOYED_SOURCE_SHA" \
+            --active "$EXPECTED_ACTIVE" --upload "$EXPECTED_UPLOAD_SHA" > "$RUNNER_TEMP/sfra-refresh.log" 2>&1; then
+            echo '::error::Could not reverify the approved SFRA source and CDN pins.'
+            exit 1
+          fi
+          cmp -s "$RUNNER_TEMP/revisions.json" "$RUNNER_TEMP/current-revisions.json" ||
+            { echo '::error::SFRA source or CDN pins changed after planning.'; exit 1; }
+      - name: Upload and verify the approved SFRA candidate
+        if: inputs.expected_upload_sha256 != ''
+        timeout-minutes: 20
+        env:
+          ZYSS_WEBDAV_USER: ${{ secrets.ZYSS_WEBDAV_USER }}
+          ZYSS_WEBDAV_KEY: ${{ secrets.ZYSS_WEBDAV_KEY }}
+          ZYSS_CODE_CLIENT_ID: ${{ secrets.ZYSS_CODE_CLIENT_ID }}
+          ZYSS_CODE_CLIENT_SECRET: ${{ secrets.ZYSS_CODE_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          node --input-type=module -e "import { targets } from './e2e/targets.mjs'; console.log(JSON.stringify(targets.zyss))" \
+            > "$RUNNER_TEMP/target.json"
+          if ! python3 -B scripts/sfra-preview/deploy.py preview "$RUNNER_TEMP/sfra-package" "$APPROVED_MANIFEST_SHA" \
+            "$RUNNER_TEMP/target.json" "$RUNNER_TEMP/preview-report.json" "$RUNNER_TEMP/activation-intent" \
+            > "$RUNNER_TEMP/sfra-preview.log" 2>&1; then
+            echo '::error::The approved SFRA preview did not pass. Check the restoration step.'
+            exit 1
+          fi
+          jq -r '.pages[] | "\(.type): \(.stage)"' "$RUNNER_TEMP/preview-report.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Restore and verify the original active code version
+        if: always() && inputs.expected_upload_sha256 != ''
+        timeout-minutes: 5
+        env:
+          ZYSS_WEBDAV_USER: ${{ secrets.ZYSS_WEBDAV_USER }}
+          ZYSS_WEBDAV_KEY: ${{ secrets.ZYSS_WEBDAV_KEY }}
+          ZYSS_CODE_CLIENT_ID: ${{ secrets.ZYSS_CODE_CLIENT_ID }}
+          ZYSS_CODE_CLIENT_SECRET: ${{ secrets.ZYSS_CODE_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -f "$RUNNER_TEMP/activation-intent" ]]; then
+            if ! python3 -B scripts/sfra-preview/deploy.py restore "$RUNNER_TEMP/sfra-package" "$APPROVED_MANIFEST_SHA" \
+              "$RUNNER_TEMP/activation-intent" > "$RUNNER_TEMP/sfra-restore.log" 2>&1; then
+              echo '::error::Restoration is unverified. Check the configured sandbox before another run.'
+              exit 1
+            fi
+            echo 'Original active code version verified.' >> "$GITHUB_STEP_SUMMARY"
+          fi

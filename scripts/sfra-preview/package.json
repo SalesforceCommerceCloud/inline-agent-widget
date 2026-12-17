@@ -1,0 +1,17 @@
+{
+  "name": "inline-agent-widget-sfra-preview",
+  "private": true,
+  "dependencies": {
+    "dwdav": "3.5.1",
+    "sgmf-scripts": "3.1.0"
+  },
+  "overrides": {
+    "form-data": "^4.0.0",
+    "tough-cookie": "^4.1.3",
+    "merge": "^2.1.1",
+    "yargs-parser": "^21.0.0",
+    "jszip": "^3.10.1",
+    "node-notifier": "^10.0.0",
+    "tmp": "^0.2.3"
+  }
+}
