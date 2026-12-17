@@ -26,8 +26,8 @@ python3 scripts/sfra-preview-dry-run.py \
 
 The script verifies the artifact digest, checks both local checkouts against their pins, and calls the existing SFRA packager to assemble and verify the runtime overlay and UMD. The output package records a synthetic baseline and lacks a reviewed full-cartridge upload digest. Its manifest hash is dry-run evidence only.
 
-## Hand off to the SFRA pilot
+## Private SFRA pilot draft
 
-Use the PR build's run ID, widget commit, and UMD hash from the Actions Summary. The [private SFRA workflow](https://github.com/SalesforceCommerceCloud/plugin_commerce_client/pull/167) retrieves exactly that artifact, verifies the originating PR and commit, and pairs it with the chosen SFRA SHA and Cimulate CDN pins. Its dry-run request uses Git source to verify the full cartridge and static UMD placement.
+[SFRA companion #167](https://github.com/SalesforceCommerceCloud/plugin_commerce_client/pull/167) is the proposed private executor for the sandbox with existing protected credentials. Its manual choices are current merged SFRA `develop` and the exact head of a ready-for-review SFRA PR. Both use published, pinned CDN bundles. Use the local command above to test the unpublished widget artifact separately.
 
-The private runner uses the existing protected Salesforce credentials after reviewer approval for the exact live request. A live pilot requires a verified sandbox baseline and full upload digest. Link the sanitized test and restoration result on the widget PR. Both existing manual diagnostics remain available.
+A live SFRA run requires a verified sandbox baseline, a reviewed full-cartridge upload digest, and explicit approval. Link the sanitized test and restoration result on the widget PR. The existing deployed-target diagnostics remain available.

@@ -62,5 +62,5 @@ jobs:
             if [[ -n "$WIDGET_PR" ]]; then
               printf 'Widget PR #%s · Actions run `%s` · artifact `%s`\n' "$WIDGET_PR" "$GITHUB_RUN_ID" "$WIDGET_ARTIFACT_ID"
             fi
-            echo 'Use this run and the UMD SHA-256 in the private SFRA preview request.'
+            echo 'Use this run and the UMD SHA-256 for unpublished widget dry-run packaging.'
           } >> "$GITHUB_STEP_SUMMARY"
