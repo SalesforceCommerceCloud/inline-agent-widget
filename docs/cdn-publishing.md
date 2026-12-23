@@ -101,6 +101,9 @@ The workflow supplies the key only on `main` when the flag is `true` and the
 endpoint is set. Pull request builds run with telemetry disabled. A missing or
 blank key or endpoint also leaves telemetry disabled.
 
+The inline widget skips Falcon telemetry when the browser cannot observe consent
+changes through the Cookie Store API. The widget continues to work without it.
+
 The public widget bundle contains the key, so grant it ingestion access only.
 Changes to these settings require a new build and version to reach the CDN.
 

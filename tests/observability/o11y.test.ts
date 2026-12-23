@@ -36,30 +36,59 @@ it.each([
   expect(mock.sdk.registerInstrumentedApp).not.toHaveBeenCalled();
 });
 
-it.each([true, false])("never revives queued events after opt-out and opt-in (cookieStore=%s)", async (hasStore) => {
-  const { log, sdk } = mock;
-  const store = new EventTarget();
-  vi.stubGlobal("cookieStore", hasStore ? store : undefined);
+it("skips inline telemetry without Cookie Store, including after opt-in", async () => {
+  vi.stubGlobal("cookieStore", undefined);
+  const { createWidgetTelemetry } = await import("../../src/observability/o11y");
+  const telemetry = createWidgetTelemetry(context);
+  document.cookie = "dw_dnt=0; path=/";
+  telemetry.interaction("suggestion_clicked", { position: 1 });
+  await vi.advanceTimersByTimeAsync(1);
+  // No event or timer observes the opt-out between these writes.
+  document.cookie = "dw_dnt=1; path=/";
+  document.cookie = "dw_dnt=0; path=/";
+  telemetry.interaction("suggestion_clicked", { position: 2 });
+  await vi.advanceTimersByTimeAsync(50);
+
+  expect(telemetry.enabled).toBe(false);
+  expect(mock.sdk.registerInstrumentedApp).not.toHaveBeenCalled();
+  expect(mock.log).not.toHaveBeenCalled();
+  expect(mock.upload).not.toHaveBeenCalled();
+});
+
+it("keeps telemetry off when access to Cookie Store throws", async () => {
+  Object.defineProperty(window, "cookieStore", {
+    configurable: true,
+    get() { throw new Error("access denied"); },
+  });
+  const { createWidgetTelemetry } = await import("../../src/observability/o11y");
+  const telemetry = createWidgetTelemetry(context);
+  expect(telemetry.enabled).toBe(false);
+  telemetry.session.connected();
+  await vi.advanceTimersByTimeAsync(50);
+  expect(mock.sdk.registerInstrumentedApp).not.toHaveBeenCalled();
+});
+
+function optOutThenIn() {
+  document.cookie = "dw_dnt=1; path=/";
+  document.cookie = "dw_dnt=0; path=/";
+  // Cookie Store can deliver the opt-out after the cookie already reads 0.
+  mock.cookieStore.dispatchEvent(Object.assign(new Event("change"), {
+    changed: [{ name: "dw_dnt", value: "1" }],
+  }));
+}
+
+it("drops queued events and accepts fresh events after opt-in", async () => {
   const { createWidgetTelemetry } = await import("../../src/observability/o11y");
   const telemetry = createWidgetTelemetry(context);
   telemetry.interaction("suggestion_clicked");
   await vi.advanceTimersByTimeAsync(1);
-  expect(sdk.registerInstrumentedApp).toHaveBeenCalledOnce();
-  expect(log).not.toHaveBeenCalled();
+  expect(mock.sdk.registerInstrumentedApp).toHaveBeenCalledOnce();
+  expect(mock.log).not.toHaveBeenCalled();
 
-  document.cookie = "dw_dnt=1; path=/";
-  if (hasStore) {
-    store.dispatchEvent(Object.assign(new Event("change"), {
-      changed: [{ name: "dw_dnt", value: "1" }],
-    }));
-  } else {
-    // Without Cookie Store, the next event observes the opt-out.
-    telemetry.failure("send_failed");
-  }
-  document.cookie = "dw_dnt=0; path=/";
+  optOutThenIn();
   telemetry.interaction("question_sent");
   await vi.advanceTimersByTimeAsync(50);
-  expect(log.mock.calls.map(([, payload]) => payload.op)).toEqual(["question_sent"]);
+  expect(mock.log.mock.calls.map(([, payload]) => payload.op)).toEqual(["question_sent"]);
 });
 
 it("times the first connection, recovery across retries, and a fresh handshake independently", async () => {
@@ -140,6 +169,24 @@ it("does not retry a failed SDK download for later events or widget instances", 
   await vi.advanceTimersByTimeAsync(50);
   expect(document.querySelectorAll(selector)).toHaveLength(1);
   loader.remove();
+});
+
+it("drops pre-opt-out clicks even when the SDK loads after opt-in", async () => {
+  mockWidgetScript();
+  const { createWidgetTelemetry } = await import("../../src/observability/o11y");
+  const telemetry = createWidgetTelemetry(context);
+  telemetry.interaction("suggestion_clicked", { position: 1 });
+  optOutThenIn();
+  telemetry.interaction("suggestion_clicked", { position: 2 });
+
+  const loader = document.querySelector('script[src$="o11y-sdk.umd.js"]')!;
+  vi.stubGlobal("InlineAgentO11ySdk", mock.sdk);
+  loader.dispatchEvent(new Event("load"));
+  loader.remove();
+  await vi.advanceTimersByTimeAsync(51);
+  expect(mock.log.mock.calls.map(([, payload]) => payload.configDev)).toEqual([
+    expect.stringContaining("position=2"),
+  ]);
 });
 
 it("discards a session opted out while the SDK is loading", async () => {

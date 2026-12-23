@@ -18,6 +18,13 @@ const resolveTelemetryConfig = (): ResolvedTelemetryConfig | null => {
 
   if (!apiKey || !endpoint) return null;
 
+  // Cookie snapshots alone can miss an opt-out followed by opt-in between checks.
+  try {
+    if (typeof window === "undefined" || typeof window.cookieStore?.addEventListener !== "function") return null;
+  } catch {
+    return null;
+  }
+
   return { apiKey, endpoint };
 };
 
@@ -127,7 +134,7 @@ let observingConsent = false;
 
 function trackingAllowed(): boolean {
   try {
-    if (!observingConsent && window.cookieStore) {
+    if (!observingConsent) {
       window.cookieStore.addEventListener("change", ({ changed }) => {
         if (changed.some(({ name, value }) => name === "dw_dnt" && value === "1")) consentEpoch++;
       });
