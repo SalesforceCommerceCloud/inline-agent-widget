@@ -25,7 +25,7 @@ export function createQuestion(report: InteractionReporter, failure: FailureRepo
       const submittedAt = now();
       const ids = attemptIds();
       let sentAt: number | undefined;
-      let acknowledged = false;
+      let delivery: "pending" | "acknowledged" | "closed" = "pending";
       let outcome: QuestionOutcome | undefined;
       let messageId: string | undefined;
       let echoed = false;
@@ -35,6 +35,8 @@ export function createQuestion(report: InteractionReporter, failure: FailureRepo
       const timer = setTimeout(() => finish("timeout"), SEND_COMPLETION_TIMEOUT_MS);
 
       function finish(result: QuestionOutcome, error?: unknown) {
+        // A timeout settles the outcome, but the POST may still succeed before exit.
+        if (delivery === "pending" && (result === "exited" || result === "error")) delivery = "closed";
         if (outcome) return;
         outcome = result;
         clearTimeout(timer);
@@ -45,7 +47,7 @@ export function createQuestion(report: InteractionReporter, failure: FailureRepo
         report("question_outcome", {
           ...ids,
           outcome,
-          sent: acknowledged || result === "answered",
+          sent: delivery === "acknowledged" || result === "answered",
           elapsedMs: Math.round(now() - submittedAt),
           ...(interrupted && { interrupted: true }),
         });
@@ -59,9 +61,8 @@ export function createQuestion(report: InteractionReporter, failure: FailureRepo
           sentAt = now();
         },
         sent(productIdSent: boolean) {
-          // A fast answer may beat the POST acknowledgement.
-          if (!ids || sentAt === undefined || (outcome && outcome !== "answered")) return;
-          acknowledged = true;
+          if (!ids || sentAt === undefined || delivery !== "pending") return;
+          delivery = "acknowledged";
           const acknowledgedAt = now();
           report("question_sent", {
             ...ids,
@@ -87,7 +88,7 @@ export function createQuestion(report: InteractionReporter, failure: FailureRepo
           if (outcome && outcome !== "timeout") return;
           replyRole = role;
           if (role === "Agent") {
-            if (acknowledged) finish("human_handoff");
+            if (delivery === "acknowledged") finish("human_handoff");
             return;
           }
 

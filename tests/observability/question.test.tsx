@@ -300,16 +300,42 @@ it("flushes an exit immediately if the page hides during the first handshake", a
   expect(events("question_sent")).toEqual([]);
 });
 
-it("does not report a late acknowledgement after timing out before the POST completes", async () => {
-  vi.mocked(AgentforceClient.prototype.sendMessage).mockImplementation(async () => {
+function delayAcknowledgementPastTimeout() {
+  vi.mocked(AgentforceClient.prototype.sendMessage).mockImplementationOnce(async () => {
     await wait(10_100);
     return "sdk-message-id";
   });
+}
+
+it("reports a late acknowledgement and reply without replacing the timeout outcome", async () => {
+  delayAcknowledgementPastTimeout();
   submitText();
-  await advance(10_250);
+  await advance(10_060);
+  expect(events("question_sent")).toEqual([]);
+  emitCurrentEcho();
+  emit("message", reply);
+  await advance(200);
+
+  expect(failures().map((event) => event.errMessage)).toEqual(["send_timeout"]);
   expect(events("question_outcome")).toEqual([
     expect.objectContaining({ outcome: "timeout", sent: "false", elapsedMs: "10000" }),
   ]);
+  const [{ questionId, attemptId }] = events("question_outcome");
+  expect(events("agent_replied")).toEqual([
+    expect.objectContaining({ questionId, attemptId, late: "true" }),
+  ]);
+  expect(events("question_sent")).toEqual([
+    expect.objectContaining({ questionId, attemptId, sendMs: "10150", networkMs: "10100" }),
+  ]);
+});
+
+it("ignores a late acknowledgement if the shopper leaves after the timeout", async () => {
+  delayAcknowledgementPastTimeout();
+  submitText();
+  await advance(10_060);
+  window.dispatchEvent(new Event("pagehide"));
+  await advance(200);
+  expect(events("question_outcome").map((event) => event.outcome)).toEqual(["timeout"]);
   expect(events("question_sent")).toEqual([]);
 });
 

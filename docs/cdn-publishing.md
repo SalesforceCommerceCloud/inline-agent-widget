@@ -104,6 +104,9 @@ blank key or endpoint also leaves telemetry disabled.
 The inline widget skips Falcon telemetry when the browser cannot observe consent
 changes through the Cookie Store API. The widget continues to work without it.
 
+If the storefront’s Content Security Policy (CSP) blocks dynamic code evaluation,
+Falcon telemetry is silently disabled and the widget continues to function normally.
+
 The public widget bundle contains the key, so grant it ingestion access only.
 Changes to these settings require a new build and version to reach the CDN.
 
