@@ -22,5 +22,5 @@
 
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "tests", "scripts", "vite.config.ts", "vite.umd.config.ts", "vitest.config.ts"]
+  "include": ["src", "tests", "scripts", "vite.config.ts", "vite.umd.config.ts", "vite.o11y-sdk.config.ts", "vitest.config.ts"]
 }

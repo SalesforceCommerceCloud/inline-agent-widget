@@ -271,12 +271,14 @@ export class AgentforceClient extends TypedEventEmitter {
    * @param contextVariables - Optional external Agentforce variables for this
    *                           turn. SCRT2 session context is ephemeral, so pass
    *                           them again on every applicable message.
+   * @param msgId - Optional ID for correlating echoes before the POST resolves.
    * @returns The client-generated message identifier (correlates with the
    *   `user_echo` SSE event's `messageId`).
    */
   async sendMessage(
     text: string,
     contextVariables?: readonly SessionContextVariable[],
+    msgId: string = crypto.randomUUID(),
   ): Promise<string> {
     this.assertConnected();
     if (!this._conversationId) {
@@ -286,7 +288,6 @@ export class AgentforceClient extends TypedEventEmitter {
       );
     }
 
-    const msgId = crypto.randomUUID();
     const body: SendMessageRequest = {
       message: {
         id: msgId,

@@ -3,12 +3,16 @@
 Work item: [W-24457426](https://gus.lightning.force.com/lightning/r/ADM_Work__c/a07EE00002mwO1CYAU/view).
 
 The canonical source stays in `SalesforceCommerceCloud/inline-agent-widget`. The
-workflow `.github/workflows/publish-cdn.yml` tests and builds a UMD, then publishes
-an immutable version to:
+[CDN workflow](../.github/workflows/publish-cdn.yml) tests, builds and publishes
+two immutable UMD bundles under the same version.
 
 ```text
 https://cdn.search.cimulate.ai/inline-agent-widget/<package.json version>/inline-agent-widget.umd.js
+https://cdn.search.cimulate.ai/inline-agent-widget/<package.json version>/o11y-sdk.umd.js
 ```
+
+Every release includes the Falcon SDK. The widget loads it asynchronously from
+the same directory only when it has an eligible telemetry event to report.
 
 This workflow does not publish to npm or maintain `/latest/`. Existing npm/ESM
 usage is separate. Storefronts explicitly select the versioned CDN script URL.
@@ -82,6 +86,24 @@ key. The publishing job obtains a 10-minute OAuth access token through GitHub
 OIDC → GCP STS → SA impersonation. It writes no credentials file, and the token
 is available only to the upload step. The public CDN check sends no credentials.
 
+### Optional Falcon telemetry
+
+Telemetry is **off by default**. To enable it, configure all three settings
+under **Settings → Secrets and variables → Actions** before the release build.
+
+| Setting | GitHub Actions type | Value |
+| --- | --- | --- |
+| `VITE_O11Y_ENABLED` | Variable | `true` |
+| `VITE_O11Y_ENDPOINT` | Variable | Falcon ingestion URL |
+| `VITE_O11Y_API_KEY` | Secret | Write-only Falcon ingestion key |
+
+The workflow supplies the key only on `main` when the flag is `true` and the
+endpoint is set. Pull request builds run with telemetry disabled. A missing or
+blank key or endpoint also leaves telemetry disabled.
+
+The public widget bundle contains the key, so grant it ingestion access only.
+Changes to these settings require a new build and version to reach the CDN.
+
 ## Release flow
 
 1. Change the widget, add the newest dated release entry in `CHANGELOG.md`, and
@@ -89,32 +111,28 @@ is available only to the upload step. The public CDN check sends no credentials.
    root version entries in `package-lock.json` consistently, for example with
    `npm version patch --no-git-tag-version --ignore-scripts`.
 2. Open a PR against `main`. Validation uses Node 22, installs locked dependencies,
-   runs publisher and widget tests and builds the UMD. For release-input changes,
+   runs publisher and widget tests and builds both bundles. For release-input changes,
    it checks version/lockfile consistency, requires the first changelog heading
    `## <version> — YYYY-MM-DD` to match with a non-empty release-note bullet, and
-   records SHA-256/size. Documentation-only PRs still report this check without
-   requiring a version bump.
+   records a SHA-256 checksum for each bundle. Documentation-only PRs still
+   report this check without requiring a version bump.
    Pull requests never run the cloud-authentication or publishing job.
 3. Merge after the prerequisite setup is confirmed. A push to `main` affecting
    release inputs triggers publication. Inputs include `src`, changelog, package/lock files,
    Vite/TypeScript configs, the publisher script/tests and this workflow.
    README and other non-release documentation changes do not publish. Changelog
    changes are release inputs and require a version bump.
-4. The publishing job downloads the validated artifact and checks its version and
-   checksum. It validates the repo variables before attempting WIF authentication.
-5. The Node HTTP client makes one XML API PUT to:
-
-   ```text
-   https://storage.googleapis.com/copilot-bundles/inline-agent-widget/<version>/inline-agent-widget.umd.js
-   ```
-
-   It sets `Content-Type: text/javascript`, `Cache-Control: public, max-age=3600`,
-   and `x-goog-if-generation-match: 0`. No gcloud/gsutil destination preflight or
-   long-lived key is involved. The bundle must be non-empty and at most 10 MiB.
-6. The workflow verifies the bytes and Content-Type at the public CDN URL. It
-   retries transient availability checks up to five times, with three seconds
-   between attempts. The Actions summary records the URL, source commit, size,
-   SHA-256 and observed response headers.
+4. The publishing job downloads the validated artifact and checks the package
+   version and both checksums. It validates the GCP variables before WIF authentication.
+5. The publisher uploads `o11y-sdk.umd.js` first so the SDK is available when
+   `inline-agent-widget.umd.js` goes live. Each file gets a separate XML API PUT
+   under `https://storage.googleapis.com/copilot-bundles/inline-agent-widget/<version>/`
+   with `Content-Type: text/javascript`, `Cache-Control: public, max-age=3600`
+   and `x-goog-if-generation-match: 0`. Each file must be non-empty and at most 10 MiB.
+6. The workflow checks the SHA-256 checksum and JavaScript Content-Type of both
+   public CDN files. It makes up to five attempts per file, three seconds apart,
+   for transient availability errors. The logs show both verified URLs. The
+   Actions summary lists the widget URL, source commit, size, SHA-256 and headers.
 7. Configure SFRA, PWA Kit or SF Next to load that versioned URL; check their
    trusted-host/CSP requirements and perform a real widget interaction.
 
@@ -145,22 +163,23 @@ and this detection list aligned when adding release inputs.
 | Version bump check fails | Update package and lockfile versions before merging release-input changes |
 | Upload 401 | Token is invalid/expired; investigate auth and obtain fresh credentials |
 | Upload 403 | Confirm effective bucket IAM and prefix condition. Authorization can fail before a duplicate precondition is evaluated |
-| Upload 412 | That version is already present. Do not overwrite or assume its bytes match; inspect the prior release |
+| SDK upload 412 | The publisher reuses the existing SDK only if the CDN checksum matches the build and the Content-Type is JavaScript. A mismatch stops publication. |
+| Widget upload 412 | The widget already exists. Publication stops. Inspect the prior release and use `verify_only` to check it. |
 | Network error or 5xx during PUT | Upload outcome may be uncertain. There is no automatic write retry; inspect the object/CDN first |
 | CDN verification fails | The upload may already have succeeded. Check routing, public access, negative caches, returned bytes and headers |
 | CDN SHA-256 mismatch | Do not ship this version to consumers. Investigate the artifact or CDN response |
 
 To recheck a successful upload without attempting another write, run Actions →
 Publish widget to CDN → Run workflow, select **main** and enable **verify_only**.
-It builds the current main version and compares its checksum with the CDN; it
-skips WIF authentication and uploading. Use this while main still identifies the
-release you want to check. If main has moved, retrieve the original release
-artifact/checksum from its Actions run and inspect that URL instead.
+This rebuilds both bundles and checks them against the CDN without WIF
+authentication or uploads. Use the same source and telemetry settings as the
+original release. If either has changed, compare the CDN files with the
+original Actions artifact instead.
 
-For a full retry after an authentication or permission failure, rerun the failed
-job only after checking that no object was created. If the earlier upload did
-succeed, use verify-only. There is deliberately no automatic overwrite or
-silent-success treatment of HTTP 412.
+If an upload fails, check which files exist. If neither file exists, fix the
+cause and rerun the publishing job. If only the SDK exists, the rerun verifies
+it before uploading the widget. If both files exist, use `verify_only`. The
+publisher never overwrites either file.
 
 Rollback is a consumer configuration change to an earlier verified versioned
 URL. Publishing a replacement at a previously released URL is disallowed. A

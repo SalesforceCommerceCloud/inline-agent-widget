@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, type ReactNode } from "react";
+import { createWidgetTelemetry, type QuestionSource } from "../observability/o11y";
+import type { QuestionAttempt } from "../observability/question";
 import { AgentforceClient } from "../sdk";
 import { AgentforceApiError, AgentforceNetworkError } from "../sdk/errors";
 import { ConnectionManager } from "./connection-manager";
@@ -89,6 +91,7 @@ function resolveInlineContext(
  *  so we stash the message content + its server timestamp and replay
  *  them through the classifier once user_echo lands. */
 interface BufferedMessage {
+  role: string;
   content: string;
   timestamp: string;
 }
@@ -140,6 +143,33 @@ export function WidgetProvider({
     pdpQuestions,
   } = config;
 
+  const telemetry = useMemo(() => createWidgetTelemetry({
+    orgId,
+    esDeveloperName,
+    getIdentity: () => clientRef.current,
+  }), [orgId, esDeveloperName]);
+  const { session } = telemetry;
+  // The inline UI shows one question at a time. Keep the last attempt for late replies.
+  const activeAttempt = useRef<QuestionAttempt>(undefined);
+  const exitQuestion = useCallback(() => {
+    activeAttempt.current?.finish("exited");
+    activeAttempt.current = undefined;
+  }, []);
+
+  useEffect(() => {
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
+      exitQuestion();
+      session.end("navigated_away");
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      exitQuestion();
+      session.end("unmounted");
+    };
+  }, [session, exitQuestion]);
+
   const openerQuestions = (() => {
     switch (config.pageType) {
       case "plp": return config.categoryQuestions ?? [];
@@ -186,6 +216,7 @@ export function WidgetProvider({
         // cutoff and render as an answer on PDP B.
         echoCutoffRef.current = null;
         pendingChatbotBufferRef.current = [];
+        exitQuestion();
         dispatch({ type: "RESET_CONVERSATION" });
       }
     };
@@ -201,7 +232,7 @@ export function WidgetProvider({
       history.replaceState = origReplaceState;
       window.removeEventListener("popstate", checkProductChange);
     };
-  }, [productIdParam, productIdPattern]);
+  }, [productIdParam, productIdPattern, exitQuestion]);
 
   // Create the client and register handlers whenever a connection-defining
   // attribute changes. In practice these are set once, before mount. NOTE: we
@@ -261,6 +292,7 @@ export function WidgetProvider({
               managerRef.current?.notifyBotJoined();
               return true;
             } catch (err) {
+              if (clientRef.current === client) telemetry.failure("session_recovery_failed", err);
               if (enableLogging) {
                 // eslint-disable-next-line no-console
                 console.warn(
@@ -286,18 +318,37 @@ export function WidgetProvider({
     // timer) and onConversationCreated (mirror the id to the host ref) are
     // defined further down as useCallbacks; we route them through the ref so
     // this effect doesn't need to re-run when they change identity.
+    let recoveringExpiredSession = false;
     const manager = new ConnectionManager({
       client,
       persistence: persistence ?? undefined,
-      onHandshakeStart: () => onHandshakeStartRef.current?.(),
+      onHandshakeStart: () => {
+        session.connecting();
+        onHandshakeStartRef.current?.();
+      },
       onConversationCreated: () => onConversationCreatedRef.current?.(),
+      // Warm-up and send may share a handshake. Only its state transition is unique.
+      onStateChange: (_, next, error) => {
+        if (clientRef.current !== client || next === "TRANSPORT_CONNECTING") return;
+        if (next === "FAILED") {
+          telemetry.failure(recoveringExpiredSession ? "session_recovery_failed" : "connect_failed", error);
+        }
+        recoveringExpiredSession = false;
+      },
     });
     managerRef.current = manager;
 
     // Register handlers now so no events are missed once we do connect.
-    client.on("connected", () => dispatch({ type: "SET_STATUS", status: "connected" }));
+    client.on("connected", () => {
+      dispatch({ type: "SET_STATUS", status: "connected" });
+      session.connected();
+    });
     client.on("disconnected", () => dispatch({ type: "SET_STATUS", status: "disconnected" }));
-    client.on("reconnecting", () => dispatch({ type: "SET_STATUS", status: "reconnecting" }));
+    client.on("reconnecting", ({ attempt }) => {
+      dispatch({ type: "SET_STATUS", status: "reconnecting" });
+      session.reconnecting(attempt);
+      activeAttempt.current?.reconnecting();
+    });
     client.on("typing_started", () => {
       // Only surface typing dots once the shopper has engaged (echo observed).
       // Pre-echo typing is the agent composing the welcome, which we hide.
@@ -313,11 +364,14 @@ export function WidgetProvider({
     client.on("streaming_token", (e) => {
       if (!shouldAppendStreamingToken({ echoTimestamp: echoCutoffRef.current })) return;
       dispatch({ type: "APPEND_STREAMING_TOKEN", token: e.token });
+      activeAttempt.current?.token();
     });
     client.on("user_echo", (e) => {
       // Server-authoritative cutoff for welcome-vs-answer. Set it, then drain
       // anything we buffered pre-echo through the same classifier.
       echoCutoffRef.current = e.timestamp;
+      session.message(e.timestamp);
+      activeAttempt.current?.echo(e.messageId);
 
       const buffered = pendingChatbotBufferRef.current;
       pendingChatbotBufferRef.current = [];
@@ -325,6 +379,8 @@ export function WidgetProvider({
         const verdict = classifyMessage(m.timestamp, { echoTimestamp: e.timestamp });
         if (verdict.action === "render-answer") {
           dispatch({ type: "SET_ANSWER", content: m.content });
+          session.message(m.timestamp);
+          activeAttempt.current?.reply(m.role);
         }
         // drop-welcome and (unreachable here) buffer: do nothing.
       }
@@ -337,12 +393,14 @@ export function WidgetProvider({
       // EndUser echoes come through user_echo now; this handler sees only
       // Chatbot (Agent / Supervisor / Chatbot role) entries.
       if (echoCutoffRef.current === null) {
-        pendingChatbotBufferRef.current.push({ content: e.content, timestamp: e.timestamp });
+        pendingChatbotBufferRef.current.push({ content: e.content, timestamp: e.timestamp, role: e.sender.role });
         return;
       }
       const verdict = classifyMessage(e.timestamp, { echoTimestamp: echoCutoffRef.current });
       if (verdict.action === "render-answer") {
         dispatch({ type: "SET_ANSWER", content: e.content });
+        session.message(e.timestamp);
+        activeAttempt.current?.reply(e.sender.role);
       }
       // drop-welcome: ignore. buffer: not reachable (cutoff is set).
     });
@@ -361,16 +419,19 @@ export function WidgetProvider({
       }
     });
     client.on("error", (e) => {
+      if (e.recoverable === false) activeAttempt.current?.finish("error");
       if (e.code === "SESSION_EXPIRED") {
         clearSession(sessionKey);
         echoCutoffRef.current = null;
         pendingChatbotBufferRef.current = [];
         manager.reset();
+        recoveringExpiredSession = true;
         dispatch({ type: "SET_ANSWER", content: "" });
         dispatch({ type: "SET_STATUS", status: "idle" });
         dispatch({ type: "SET_ERROR", error: null });
         return;
       }
+      telemetry.failure("sdk_error", e);
       if (e.recoverable === false) {
         clearSession(sessionKey);
         dispatch({ type: "SET_ERROR", error: "Something went wrong. Please try again." });
@@ -381,6 +442,7 @@ export function WidgetProvider({
     });
 
     return () => {
+      exitQuestion();
       client.off();
       if (conversationIdRef) conversationIdRef.current = null;
       manager.dispose();
@@ -394,7 +456,7 @@ export function WidgetProvider({
       if (clientRef.current === client) clientRef.current = null;
       if (managerRef.current === manager) managerRef.current = null;
     };
-  }, [scrt2Url, orgId, esDeveloperName, capabilitiesVersion, enableLogging, persistSession, recaptchaSiteKey]);
+  }, [scrt2Url, orgId, esDeveloperName, capabilitiesVersion, enableLogging, persistSession, recaptchaSiteKey, session, telemetry, exitQuestion]);
 
   // Warm up the session (token → SSE → conversation) ahead of the first send —
   // called when the user starts typing, so the network latency is hidden behind
@@ -419,7 +481,7 @@ export function WidgetProvider({
     });
   }, []);
 
-  const sendMessage = useCallback(async (text: string): Promise<boolean> => {
+  const sendMessage = useCallback(async (text: string, source?: QuestionSource): Promise<boolean> => {
     const client = clientRef.current;
     const manager = managerRef.current;
     const trimmed = text.trim();
@@ -430,6 +492,9 @@ export function WidgetProvider({
       return false;
     }
 
+    exitQuestion();
+    let attempt = telemetry.startQuestion(source);
+    activeAttempt.current = attempt;
     dispatch({ type: "ASK_QUESTION", question: trimmed });
     // Show typing on send INTENT so the UI acknowledges the click even while
     // the handshake is warming up. Hides naturally once streaming starts
@@ -440,7 +505,9 @@ export function WidgetProvider({
     // Build commerce_agent_context based on the page the widget is on.
     // The agent resets these external variables after every turn, so context
     // must be attached to every applicable message.
-    const contextVars = resolveInlineContext(pageContextRef.current);
+    const page = pageContextRef.current;
+    const contextVars = resolveInlineContext(page);
+    const productIdSent = (page.pageType ?? "pdp") === "pdp" && !!contextVars?.length;
 
     // SCRT2 only forwards commerce_agent_context after the bot joins; posting
     // earlier means SCRT2 falls back to the Flow handler and drops the
@@ -451,12 +518,15 @@ export function WidgetProvider({
       if (clientRef.current !== client) throw new Error("unmounted");
       await manager.waitForWelcome(6000);
       if (clientRef.current !== client) throw new Error("unmounted");
-      await client.sendMessage(trimmed, contextVars);
+      const messageId = crypto.randomUUID();
+      attempt?.sending(messageId);
+      await client.sendMessage(trimmed, contextVars, messageId);
     };
 
     try {
       await connectAndSend();
     } catch (firstErr) {
+      attempt?.finish(isWelcomeTimeout(firstErr) ? "timeout" : "error", firstErr);
       if (isMessageTooLong(firstErr)) {
         dispatch({ type: "SET_AGENT_TYPING", typing: false });
         dispatch({ type: "SET_ERROR", error: toUserMessage(firstErr), restoreLastQuestion: true });
@@ -483,9 +553,14 @@ export function WidgetProvider({
       manager.reset();
       if (clientRef.current !== client) return false;
 
+      if (attempt && activeAttempt.current === attempt) {
+        attempt = attempt.retry();
+        activeAttempt.current = attempt;
+      }
       try {
         await connectAndSend();
       } catch (retryErr) {
+        attempt?.finish(isWelcomeTimeout(retryErr) ? "timeout" : "error", retryErr);
         if (enableLogging) {
           // eslint-disable-next-line no-console
           console.error("[Agentforce] retry also failed:", retryErr);
@@ -499,13 +574,14 @@ export function WidgetProvider({
 
     if (clientRef.current !== client) return false;
 
+    attempt?.sent(productIdSent);
     manager.persistSave();
     return true;
-  }, [enableLogging, orgId, esDeveloperName]);
+  }, [enableLogging, orgId, esDeveloperName, telemetry, exitQuestion]);
 
   const value = useMemo(
-    () => ({ state, dispatch, sendMessage, warmUp, config }),
-    [state, sendMessage, warmUp, config],
+    () => ({ state, dispatch, sendMessage, warmUp, config, telemetry }),
+    [state, sendMessage, warmUp, config, telemetry],
   );
 
   return <WidgetContext.Provider value={value}>{children}</WidgetContext.Provider>;
