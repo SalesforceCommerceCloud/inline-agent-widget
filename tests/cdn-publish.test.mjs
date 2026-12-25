@@ -22,6 +22,7 @@ async function fixture(version = "1.2.3", bytes = "window.InlineAgentWidget = {}
   await writeFile(join(root, "package.json"), JSON.stringify({ version }));
   await writeFile(join(root, "package-lock.json"), JSON.stringify({ version, packages: { "": { version } } }));
   await writeFile(join(root, "dist/inline-agent-widget.umd.js"), bytes);
+  await writeFile(join(root, "dist/o11y-sdk.umd.js"), "window.InlineAgentO11ySdk = {};");
   await writeFile(join(root, "CHANGELOG.md"), `# Changelog\n\n## ${version} — 2026-11-11\n\n- Describe the release behavior.\n`);
   return root;
 }
@@ -45,6 +46,7 @@ async function baseline(root, hasWorkflow = true) {
 
 const bytes = Buffer.from("window.InlineAgentWidget = {};");
 const release = {
+  filename: "inline-agent-widget.umd.js",
   bytes, sha256: createHash("sha256").update(bytes).digest("hex"),
   objectUrl: "https://storage.googleapis.com/copilot-bundles/inline-agent-widget/1.2.3/inline-agent-widget.umd.js",
   cdnUrl: "https://cdn.search.cimulate.ai/inline-agent-widget/1.2.3/inline-agent-widget.umd.js",
@@ -91,6 +93,7 @@ test("reject absent, empty and oversized artifacts", async () => {
 test("reject artifact or version changes between jobs", async () => {
   const root = await fixture();
   await assert.rejects(prepareRelease(root, { sha256: "wrong" }), /checksum/);
+  await assert.rejects(prepareRelease(root, { sdkSha256: "wrong" }), /checksum/);
   await assert.rejects(prepareRelease(root, { version: "9.9.9" }), /version differs/);
   await prepareRelease(root, { version: "1.2.3", sha256: release.sha256 });
 });
@@ -147,6 +150,20 @@ for (const [status, message] of [[401, /authentication failed/], [403, /prefix-s
     assert.equal(count, 1);
   });
 }
+for (const matches of [true, false]) {
+  test(matches ? "reuse an existing SDK with matching bytes" : "reject an existing SDK with a different checksum", async () => {
+    const { sdk } = await prepareRelease(await fixture());
+    const calls = [];
+    const upload = uploadRelease(sdk, "test-token", async (url, options) => {
+      calls.push([options.method ?? "GET", url]);
+      if (options.method === "PUT") return new Response(null, { status: 412 });
+      return new Response(matches ? sdk.bytes : "different", { headers: { "Content-Type": "text/javascript" } });
+    });
+    if (matches) await upload;
+    else await assert.rejects(upload, /o11y-sdk\.umd\.js checksum/);
+    assert.deepEqual(calls, [["PUT", sdk.objectUrl], ["GET", sdk.cdnUrl]]);
+  });
+}
 test("do not leak token or retry ambiguous upload", async () => {
   let count = 0;
   await assert.rejects(uploadRelease(release, "sensitive-token", async () => {
@@ -183,10 +200,13 @@ test("recover from a transient CDN connection error", async () => {
   } });
 });
 test("fail on exhausted CDN retries, wrong bytes or HTML response", async () => {
-  await assert.rejects(verifyCdn(release, { attempts: 1, request: async () => new Response(null, { status: 403 }) }), /routing\/public access/);
-  await assert.rejects(verifyCdn(release, { attempts: 1, request: async () => { throw new Error("offline"); } }), /could not reach/);
-  await assert.rejects(verifyCdn(release, { request: async () => new Response("wrong") }), /checksum/);
-  await assert.rejects(verifyCdn(release, { request: async () => new Response(bytes, { headers: { "Content-Type": "text/html" } }) }), /JavaScript Content-Type/);
+  await assert.rejects(verifyCdn(release, { attempts: 1, request: async () => new Response(null, { status: 403 }) }), /inline-agent-widget\.umd\.js.*routing\/public access/);
+  await assert.rejects(verifyCdn(release, { attempts: 1, request: async () => { throw new Error("offline"); } }), /inline-agent-widget\.umd\.js.*could not reach/);
+  await assert.rejects(verifyCdn(release, { request: async () => new Response("wrong") }), /inline-agent-widget\.umd\.js.*checksum/);
+  await assert.rejects(verifyCdn(release, { request: async () => new Response(bytes, { headers: { "Content-Type": "text/html" } }) }), /inline-agent-widget\.umd\.js.*JavaScript Content-Type/);
+  const unreadable = new Response(bytes);
+  await unreadable.arrayBuffer();
+  await assert.rejects(verifyCdn(release, { request: async () => unreadable }), /Could not read inline-agent-widget\.umd\.js/);
 });
 
 test("CLI prepare writes safe GitHub outputs without credentials", async () => {
@@ -199,6 +219,7 @@ test("CLI prepare writes safe GitHub outputs without credentials", async () => {
   assert.equal(result.status, 0, result.stderr);
   const outputs = await readFile(output, "utf8");
   assert.match(outputs, /version=1\.2\.3\nsha256=[a-f0-9]{64}\n/);
+  assert.match(outputs, /^sdk_sha256=[a-f0-9]{64}$/m);
   assert.ok(!result.stdout.includes("do-not-print"));
   assert.ok(!outputs.includes("do-not-print"));
 });
@@ -216,17 +237,20 @@ test("CLI rejects unsupported commands", async () => {
 
 test("CLI publish and CDN verification run end-to-end with an injected transport", async () => {
   const root = await fixture();
+  const { sdk } = await prepareRelease(root);
   const transport = join(root, "mock-fetch.mjs");
   const summary = join(root, "summary.md");
   await writeFile(transport, `
     import { readFile } from 'node:fs/promises';
     globalThis.fetch = async (url, options) => {
+      console.log('fetch', options.method ?? 'GET', url);
       if (options.method === 'PUT') {
         if (options.headers['x-goog-if-generation-match'] !== '0') throw new Error('missing precondition');
         return new Response(null, { status: 200 });
       }
       if (options.headers?.Authorization) throw new Error('credentials sent to CDN');
-      return new Response(await readFile('dist/inline-agent-widget.umd.js'), {
+      const filename = new URL(url).pathname.split('/').pop();
+      return new Response(await readFile('dist/' + filename), {
         headers: { 'Content-Type': 'text/javascript', 'Cache-Control': 'public, max-age=3600' },
       });
     };
@@ -240,6 +264,12 @@ test("CLI publish and CDN verification run end-to-end with an injected transport
     const result = spawnSync(process.execPath, ["--import", transport, script, command], { cwd: root, env, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     assert.ok(!result.stdout.includes(env.GCP_ACCESS_TOKEN));
+    const requests = result.stdout.split("\n").filter((line) => line.startsWith("fetch "));
+    if (command === "publish") {
+      assert.deepEqual(requests, [`fetch PUT ${sdk.objectUrl}`, `fetch PUT ${release.objectUrl}`]);
+    } else {
+      assert.deepEqual(requests.sort(), [`fetch GET ${sdk.cdnUrl}`, `fetch GET ${release.cdnUrl}`].sort());
+    }
   }
   const text = await readFile(summary, "utf8");
   assert.match(text, /CDN release verified/);

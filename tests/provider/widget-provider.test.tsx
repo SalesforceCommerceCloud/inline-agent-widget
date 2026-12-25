@@ -16,6 +16,7 @@ import { WidgetProvider } from "../../src/provider/WidgetProvider";
 import { useWidget } from "../../src/provider/context";
 import { buildSessionKey } from "../../src/provider/session-store";
 import type { WidgetConfig, WidgetContextValue } from "../../src/provider/types";
+import { installMockTelemetry } from "../helpers/mock-o11y";
 import { createMockFetch } from "../helpers/mock-fetch";
 import { createMockSSEStream } from "../helpers/mock-sse-stream";
 import { TEST_ACCESS_TOKEN, TEST_CONVERSATION_ID } from "../helpers/fixtures";
@@ -83,8 +84,41 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   localStorage.clear();
+});
+
+it("reports one inline session across pre-warm, stream recovery, pagehide and unmount", async () => {
+  const { log } = installMockTelemetry();
+  const sse = createMockSSEStream();
+  mockFetch.respondWithSSEStream(sse.stream);
+  const view = render(<WidgetProvider config={CONFIG}><Probe /></WidgetProvider>);
+  await act(async () => {
+    latestCtx!.warmUp();
+    latestCtx!.warmUp();
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(log.mock.calls.map(([, event]) => event.op)).toEqual(["session_started", "connect_succeeded"]);
+
+  mockFetch.respondWithSSEStream(createMockSSEStream().stream);
+  await act(async () => {
+    sse.close();
+    await vi.advanceTimersByTimeAsync(3000);
+  });
+  window.dispatchEvent(new Event("pagehide"));
+  view.unmount();
+  await vi.advanceTimersByTimeAsync(50);
+
+  const events = log.mock.calls.map(([, event]) => event);
+  expect(events.map(({ op }) => op)).toEqual([
+    "session_started", "connect_succeeded", "reconnect_succeeded", "session_ended",
+  ]);
+  expect(events.every(({ configDev }) => configDev.includes("surface=inline"))).toBe(true);
+  expect(events[2].configDev).toContain("attempts=1");
+  expect(events[3].configDev).toContain("reason=navigated_away");
+  expect(events[3].configDev).not.toContain("idleMs=");
+  expect(events[3].convId).toBeTruthy();
 });
 
 describe("WidgetProvider — provider-level regression probes", () => {

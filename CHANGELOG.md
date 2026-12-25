@@ -2,6 +2,10 @@
 
 The release version comes from `package.json`. Keep the newest dated entry first.
 
+## 0.5.7 — 2026-12-23
+
+- Add optional Falcon telemetry for inline widget sessions, connections, suggestions, questions, replies, and failures. Telemetry is disabled by default and tags events with `surface=inline` when enabled.
+
 ## 0.5.6 — 2026-12-15
 
 - Add reCAPTCHA v3 support for SCRT2 access-token requests. When `recaptchaSiteKey` is configured (or `recaptcha-site-key` attribute on the custom element), the widget lazy-loads Google reCAPTCHA, obtains a fresh token per request, and includes it as `captchaToken` in the access-token body. Required when the Embedded Service Deployment has reCAPTCHA verification enabled.

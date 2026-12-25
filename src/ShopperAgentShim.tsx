@@ -1,4 +1,5 @@
 import {
+  useMemo,
   useState,
   useRef,
   useLayoutEffect,
@@ -6,6 +7,8 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import { createWidgetTelemetry } from "./observability/o11y";
+import { useSuggestionTelemetry } from "./observability/useSuggestionTelemetry";
 import { SparkleIcon, SendIcon } from "./components/icons";
 import type { WidgetConfig } from "./provider/types";
 import { resolveProductId } from "./provider/product-context";
@@ -40,6 +43,9 @@ export function ShopperAgentShim({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pageType = config.pageType ?? "pdp";
   const pills = resolvePills(config, pageType);
+  const { orgId, esDeveloperName } = config;
+  const telemetry = useMemo(() => createWidgetTelemetry({ orgId, esDeveloperName }), [orgId, esDeveloperName]);
+  const { listRef, clicked } = useSuggestionTelemetry(telemetry, "starter", pills.length, pills);
 
   const dispatchHandoff = (question: string, source: "pill" | "input") => {
     const trimmed = question.trim();
@@ -129,13 +135,16 @@ export function ShopperAgentShim({
       )}
 
       {pills.length > 0 ? (
-        <ul className="pills" aria-label="Suggested questions">
-          {pills.map((q) => (
+        <ul ref={listRef} className="pills" aria-label="Suggested questions">
+          {pills.map((q, index) => (
             <li key={q} className="pills-item">
               <button
                 className="pill"
                 type="button"
-                onClick={() => dispatchHandoff(q, "pill")}
+                onClick={() => {
+                  clicked(index);
+                  dispatchHandoff(q, "pill");
+                }}
               >
                 {q}
               </button>

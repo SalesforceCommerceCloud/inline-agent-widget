@@ -1,4 +1,5 @@
 import type { Dispatch } from "react";
+import type { QuestionSource, WidgetTelemetry } from "../observability/o11y";
 
 /**
  * Connection config for the widget. The anonymous SCRT2 / MIAW path uses only
@@ -196,6 +197,7 @@ export type WidgetAction =
   | { type: "SET_PDP_QUESTIONS"; questions: string[] };
 
 export interface WidgetContextValue {
+  telemetry: WidgetTelemetry;
   state: WidgetState;
   dispatch: Dispatch<WidgetAction>;
   /**
@@ -205,7 +207,7 @@ export interface WidgetContextValue {
    * message was sent, `false` if it was a no-op (blank text / no client) or the
    * handshake/send failed (an error is dispatched in that case).
    */
-  sendMessage: (text: string) => Promise<boolean>;
+  sendMessage: (text: string, source?: QuestionSource) => Promise<boolean>;
   /** Kick off the SCRT2 handshake in the background. Idempotent and
    *  fire-and-forget — errors are swallowed (the send path retries). */
   warmUp: () => void;

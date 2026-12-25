@@ -195,13 +195,15 @@ describe("conversation lifecycle request bodies", () => {
     mockFetch.onPost("/iamessage/api/v2/conversation").respondWith(200, {});
     await client.createConversation();
 
-    await client.sendMessage("Hello there");
+    const messageId = crypto.randomUUID();
+    await client.sendMessage("Hello there", undefined, messageId);
 
     const call = findCall((url, init) => url.includes("/message") && init?.method === "POST");
     expect(call).toBeDefined();
     const body = bodyOf(call);
     expect(body).toMatchObject({ esDeveloperName: TEST_ES_NAME });
     expect(body.message).toMatchObject({
+      id: messageId,
       messageType: "StaticContentMessage",
       staticContent: { formatType: "Text", text: "Hello there" },
     });

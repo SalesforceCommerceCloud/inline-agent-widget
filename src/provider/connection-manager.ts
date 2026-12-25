@@ -46,7 +46,7 @@ export interface ConnectionManagerOptions {
   /** Fired once the conversation is created (so the provider can mirror the id). */
   onConversationCreated?: () => void;
   /** Fired on every state transition (useful for logging/tests). */
-  onStateChange?: (prev: ConnectionState, next: ConnectionState) => void;
+  onStateChange?: (prev: ConnectionState, next: ConnectionState, error?: unknown) => void;
 }
 
 export class ConnectionManager {
@@ -54,7 +54,7 @@ export class ConnectionManager {
   private readonly persistence?: SessionPersistence;
   private readonly onHandshakeStart?: () => void;
   private readonly onConversationCreated?: () => void;
-  private readonly onStateChange?: (prev: ConnectionState, next: ConnectionState) => void;
+  private readonly onStateChange: ConnectionManagerOptions["onStateChange"];
 
   private _state: ConnectionState = "NOT_STARTED";
   // Memoizes the in-flight handshake so concurrent callers share one attempt.
@@ -132,7 +132,7 @@ export class ConnectionManager {
         this.setState(this.welcomeReceived ? "READY" : "CONVERSATION_READY");
       }
     } catch (err) {
-      this.setState("FAILED");
+      this.setState("FAILED", err);
       throw err;
     }
   }
@@ -189,10 +189,10 @@ export class ConnectionManager {
     this.welcomeWaiters = [];
   }
 
-  private setState(next: ConnectionState): void {
+  private setState(next: ConnectionState, error?: unknown): void {
     if (this._state === next) return;
     const prev = this._state;
     this._state = next;
-    this.onStateChange?.(prev, next);
+    this.onStateChange?.(prev, next, error);
   }
 }

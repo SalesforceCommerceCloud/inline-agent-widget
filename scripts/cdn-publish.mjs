@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 
 export const SERVICE_ACCOUNT = "cimulate-inline-agent-widget@cimulate-build.iam.gserviceaccount.com";
 export const WORKFLOW_PATH = ".github/workflows/publish-cdn.yml";
-const BUNDLE_PATH = "dist/inline-agent-widget.umd.js";
+const WIDGET_BUNDLE = "inline-agent-widget.umd.js";
+const SDK_BUNDLE = "o11y-sdk.umd.js";
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 export function validateVersion(version) {
@@ -49,6 +50,23 @@ export async function validateChangelog(version, root = process.cwd()) {
   }
 }
 
+async function prepareBundle(root, version, filename, expectedSha256) {
+  const bytes = await readFile(resolve(root, "dist", filename));
+  if (!bytes.length || bytes.length > 10 * 1024 * 1024) {
+    throw new Error(`${filename} must be non-empty and no larger than 10 MiB.`);
+  }
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  if (expectedSha256 && expectedSha256 !== sha256) {
+    throw new Error(`${filename} checksum differs from the validated build.`);
+  }
+  const object = `inline-agent-widget/${encodeURIComponent(version)}/${filename}`;
+  return {
+    version, filename, sha256, size: bytes.length, bytes,
+    objectUrl: `https://storage.googleapis.com/copilot-bundles/${object}`,
+    cdnUrl: `https://cdn.search.cimulate.ai/${object}`,
+  };
+}
+
 export async function prepareRelease(root = process.cwd(), expected = {}) {
   const pkg = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
   const version = validateVersion(pkg.version);
@@ -57,19 +75,11 @@ export async function prepareRelease(root = process.cwd(), expected = {}) {
     throw new Error("package-lock.json version entries must match package.json.");
   }
   await validateChangelog(version, root);
-  const bytes = await readFile(resolve(root, BUNDLE_PATH));
-  if (!bytes.length || bytes.length > 10 * 1024 * 1024) {
-    throw new Error("UMD bundle must be non-empty and no larger than 10 MiB.");
-  }
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
   if (expected.version && expected.version !== version) throw new Error("Release version differs from the validated build.");
-  if (expected.sha256 && expected.sha256 !== sha256) throw new Error("UMD checksum differs from the validated build.");
-  const object = `inline-agent-widget/${encodeURIComponent(version)}/inline-agent-widget.umd.js`;
-  return {
-    version, sha256, size: bytes.length, bytes,
-    objectUrl: `https://storage.googleapis.com/copilot-bundles/${object}`,
-    cdnUrl: `https://cdn.search.cimulate.ai/${object}`,
-  };
+  const widget = await prepareBundle(root, version, WIDGET_BUNDLE, expected.sha256);
+  const sdk = await prepareBundle(root, version, SDK_BUNDLE, expected.sdkSha256);
+
+  return { ...widget, sdk };
 }
 
 export async function uploadRelease(release, token, request = fetch) {
@@ -89,27 +99,40 @@ export async function uploadRelease(release, token, request = fetch) {
   } catch {
     throw new Error("GCS upload did not return a response. Its outcome may be unknown; inspect the versioned object before retrying.");
   }
-  if (response.status === 412) throw new Error("Version already exists (HTTP 412). Do not overwrite; choose a new version or investigate an earlier upload.");
+  if (response.status === 412) {
+    // A previous run may have uploaded the SDK before the widget upload failed.
+    if (release.filename === SDK_BUNDLE) {
+      await verifyCdn(release, { request });
+      return;
+    }
+    throw new Error("Version already exists (HTTP 412). Do not overwrite; choose a new version or investigate an earlier upload.");
+  }
   if (response.status === 401) throw new Error("GCS authentication failed (HTTP 401). Check the WIF token and retry with fresh credentials.");
   if (response.status === 403) throw new Error("GCS denied the upload (HTTP 403). Confirm the SA's prefix-scoped bucket grant and effective policy with Cimulate.");
   if (!response.ok) throw new Error(`GCS upload failed (HTTP ${response.status}). Inspect the object before retrying.`);
 }
 
 export async function verifyCdn(release, { request = fetch, attempts = 5, pause = () => new Promise((r) => setTimeout(r, 3_000)) } = {}) {
+  const { filename } = release;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     let response;
     try {
       response = await request(release.cdnUrl, { redirect: "error", signal: AbortSignal.timeout(30_000), cache: "no-store" });
     } catch {
-      if (attempt === attempts) throw new Error("CDN verification could not reach the versioned URL. Upload may already have succeeded.");
+      if (attempt === attempts) throw new Error(`CDN verification for ${filename} could not reach the versioned URL. Upload may already have succeeded.`);
     }
     if (response?.ok) {
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (createHash("sha256").update(bytes).digest("hex") !== release.sha256) throw new Error("CDN bytes do not match the validated UMD checksum.");
-      if (!/^(application|text)\/javascript(?:;|$)/i.test(response.headers.get("content-type") ?? "")) throw new Error("CDN response does not have a JavaScript Content-Type.");
+      let bytes;
+      try {
+        bytes = Buffer.from(await response.arrayBuffer());
+      } catch {
+        throw new Error(`Could not read ${filename} from the CDN.`);
+      }
+      if (createHash("sha256").update(bytes).digest("hex") !== release.sha256) throw new Error(`${filename} checksum differs from the validated build.`);
+      if (!/^(application|text)\/javascript(?:;|$)/i.test(response.headers.get("content-type") ?? "")) throw new Error(`CDN response for ${filename} does not have a JavaScript Content-Type.`);
       return { contentType: response.headers.get("content-type"), cacheControl: response.headers.get("cache-control") };
     }
-    if (attempt === attempts) throw new Error(`CDN verification failed (HTTP ${response?.status ?? "unknown"}). Confirm prefix routing/public access; the upload may already have succeeded.`);
+    if (attempt === attempts) throw new Error(`CDN verification for ${filename} failed (HTTP ${response?.status ?? "unknown"}). Confirm prefix routing/public access; the upload may already have succeeded.`);
     await pause();
   }
 }
@@ -120,15 +143,32 @@ export async function main(command, env = process.env) {
     return;
   }
   if (!["prepare", "publish", "verify-cdn"].includes(command)) throw new Error("Usage: node scripts/cdn-publish.mjs prepare|check-auth|publish|verify-cdn");
-  const release = await prepareRelease(process.cwd(), { version: env.EXPECTED_VERSION, sha256: env.EXPECTED_SHA256 });
+  const release = await prepareRelease(process.cwd(), {
+    version: env.EXPECTED_VERSION,
+    sha256: env.EXPECTED_SHA256,
+    sdkSha256: env.EXPECTED_SDK_SHA256,
+  });
   if (command === "prepare") {
     checkVersionChange(release.version, env.BASE_SHA);
-    if (env.GITHUB_OUTPUT) await appendFile(env.GITHUB_OUTPUT, `version=${release.version}\nsha256=${release.sha256}\nsize=${release.size}\ncdn_url=${release.cdnUrl}\n`);
+    if (env.GITHUB_OUTPUT) {
+      await appendFile(env.GITHUB_OUTPUT, [
+        `version=${release.version}`,
+        `sha256=${release.sha256}`,
+        `sdk_sha256=${release.sdk.sha256}`,
+        `size=${release.size}`,
+        `cdn_url=${release.cdnUrl}`,
+        "",
+      ].join("\n"));
+    }
     console.log(JSON.stringify({ version: release.version, sha256: release.sha256, bytes: release.size, cdnUrl: release.cdnUrl }));
   } else if (command === "publish") {
-    await uploadRelease(release, env.GCP_ACCESS_TOKEN);
-    console.log(`Published ${release.cdnUrl} (SHA-256 ${release.sha256}).`);
+    for (const bundle of [release.sdk, release]) {
+      await uploadRelease(bundle, env.GCP_ACCESS_TOKEN);
+      console.log(`Release artifact: ${bundle.cdnUrl} (SHA-256 ${bundle.sha256}).`);
+    }
   } else {
+    await verifyCdn(release.sdk);
+    console.log(`Verified CDN bytes and Content-Type for ${release.sdk.cdnUrl}.`);
     const headers = await verifyCdn(release);
     console.log(`Verified CDN bytes and Content-Type for ${release.cdnUrl}.`);
     if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, `## CDN release verified\n\n- Version: ${release.version}\n- Source commit: ${env.GITHUB_SHA}\n- URL: ${release.cdnUrl}\n- Bytes: ${release.size}\n- SHA-256: ${release.sha256}\n- Content-Type: ${headers.contentType}\n- Cache-Control: ${headers.cacheControl ?? "not supplied by CDN"}\n`);

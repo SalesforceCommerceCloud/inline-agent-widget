@@ -33,6 +33,7 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       sha256: ${{ steps.release.outputs.sha256 }}
+      sdk_sha256: ${{ steps.release.outputs.sdk_sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -77,7 +78,21 @@ jobs:
         run: npm test
 
       - name: Build UMD
-        run: npm run build:umd
+        shell: bash
+        env:
+          PUBLISHING: ${{ github.ref == 'refs/heads/main' && !inputs.verify_only }}
+          VITE_O11Y_ENABLED: ${{ vars.VITE_O11Y_ENABLED || 'false' }}
+          VITE_O11Y_ENDPOINT: ${{ vars.VITE_O11Y_ENDPOINT }}
+          # This write-only ingestion key ships in the public widget bundle.
+          VITE_O11Y_API_KEY: >-
+            ${{ github.ref == 'refs/heads/main' && vars.VITE_O11Y_ENABLED == 'true' &&
+            vars.VITE_O11Y_ENDPOINT != '' && secrets.VITE_O11Y_API_KEY || '' }}
+        run: |
+          if [[ "$PUBLISHING" == "true" && "$VITE_O11Y_ENABLED" == "true" &&
+                ( "$VITE_O11Y_ENDPOINT" =~ ^[[:space:]]*$ || "$VITE_O11Y_API_KEY" =~ ^[[:space:]]*$ ) ]]; then
+            echo "::warning::Falcon telemetry is enabled but the API key or endpoint is missing. Publishing with telemetry disabled."
+          fi
+          npm run build:umd
 
       - name: Validate version and artifact
         if: steps.changes.outputs.release == 'true'
@@ -91,7 +106,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cdn-umd
-          path: dist/inline-agent-widget.umd.js
+          path: |
+            dist/inline-agent-widget.umd.js
+            dist/o11y-sdk.umd.js
           if-no-files-found: error
           retention-days: 7
 
@@ -113,6 +130,7 @@ jobs:
     env:
       EXPECTED_VERSION: ${{ needs.validate.outputs.version }}
       EXPECTED_SHA256: ${{ needs.validate.outputs.sha256 }}
+      EXPECTED_SDK_SHA256: ${{ needs.validate.outputs.sdk_sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
